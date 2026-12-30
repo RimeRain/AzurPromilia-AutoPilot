@@ -27,6 +27,14 @@ internal static partial class Program
         Check(EggSelection.ResumeCell(first, end, 1, 740) < 0, "overshooting the cursor requires repositioning");
         var alarm = new HomeAlarm();
         var now = DateTimeOffset.UtcNow;
+        var reading = HomeSchedule.Plan(22, [120], 1, now);
+        var cached = new HomeIndex(Scanned: now, Nests: [reading, reading with { Number = 10 }, reading with { Number = 30 }]);
+        var updated = HomeSchedule.RecordNest(cached, reading with { Scroll = 6 });
+        Check(updated.Scanned == now && updated.Nests is { Length: 3 } && updated.Nests.Single(p => p.Number == 22).Scroll == 6,
+            "one measured nest replaces only its own plan");
+        var moved = HomeSchedule.RecordNest(cached, reading with { Number = 31 });
+        Check(moved.Scanned == default && moved.Nests is { Length: 3 } && moved.Nests.Any(p => p.Number == 31),
+            "changed nest numbers require a new survey without overflowing the saved index");
         var nests = new Dictionary<int, (int Free, int Scroll)> { [10] = (3, 2), [22] = (0, 5), [26] = (1, 8) };
         Check(EggSelection.PassTargets(nests, true, 26) is [26, 10], "fill open nest first and omit full nests");
         Check(EggSelection.PassTargets(nests, false, 10) is [10, 22, 26], "final collection covers every nest even after reaching list end");
