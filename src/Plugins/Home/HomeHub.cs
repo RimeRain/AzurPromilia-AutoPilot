@@ -44,19 +44,21 @@ public sealed class HomeHub : IActivity
                 if (h.Repeats("seed")) scheduleVisit(new("seed", 1, now.AddMinutes(seed.IntervalMinutes), job, false));
             }));
         if (job.Rescan) _steps.Enqueue(new Harvest(game, buildings, schedule, false, true));
-        foreach (string module in Modules.Skip(1).Intersect(h.Modules))
+        var production = Modules.Skip(1).Intersect(h.Modules).ToArray();
+        foreach (string module in production)
         {
+            string returnPage = module == production[^1] ? "ap.world" : "ap.buildings";
             bool repeat = h.Repeats(module);
             void Plan(int number, DateTimeOffset at, bool estimated) => scheduleVisit(new(module, number, at, job, estimated));
             if (module is "mill" or "hatch")
             {
                 var task = job with { Plugin = module, Rescan = false, AutoVisit = module == "hatch" && repeat,
                     MillUntilEmpty = module == "mill" && repeat };
-                _steps.Enqueue(new HomeTask(game, task, schedule, buildings, Plan));
+                _steps.Enqueue(new HomeTask(game, task, schedule, buildings, Plan, returnPage));
                 continue;
             }
             var orders = module switch { "craft" => h.Craft, "cook" => h.Cook, "textile" => h.Textile, _ => h.Smelt };
-            _steps.Enqueue(new Smelt(game, orders, buildings, schedule, module, job.Building, repeat ? Plan : null));
+            _steps.Enqueue(new Smelt(game, orders, buildings, schedule, module, job.Building, repeat ? Plan : null, returnPage));
         }
         Count = _steps.Count;
     }

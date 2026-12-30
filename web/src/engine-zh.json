@@ -104,6 +104,8 @@
   "home.claimPending": "仍有未确认收取的产物",
   "home.incompleteScan": "建筑列表未扫描完毕",
   "hatch.enter": "进入孵蛋桩",
+  "hatch.fill": "初收完成，开始按顺序补位",
+  "hatch.final": "开始统一补收并核对孵化时间",
   "hatch.view": "孵蛋界面暂未识别，等待画面稳定",
   "hatch.recheck": "正在重新识别孵蛋界面",
   "hatch.selecting": "正在核对蛋名和孵化词条",

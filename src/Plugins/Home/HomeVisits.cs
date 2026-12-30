@@ -16,6 +16,38 @@ public sealed partial class HomeTask
     private int _readingClicks;
     private NestPlan[] Plans => schedule.Index.Nests ?? [];
     private readonly Dictionary<int, NestPlan> _measuredPlans = [];
+    private enum NestPass { Collect, Fill, Final }
+    private NestPass _pass;
+    private readonly Dictionary<int, (int Free, int Scroll)> _nests = [];
+    private readonly HashSet<int> _refill = [];
+
+    private void StartNestVisit()
+    {
+        _pass = NestPass.Collect;
+        _nests.Clear();
+        _refill.Clear();
+        ResetEggList();
+    }
+
+    private void NextNestPass(RunContext run, bool inside)
+    {
+        if (_targets == null) _surveyTargets = true;
+        int open = inside ? _number : 0;
+        _pass = _pass == NestPass.Collect && _nests.Values.Any(n => n.Free > 0) ? NestPass.Fill : NestPass.Final;
+        _targets = EggSelection.PassTargets(_nests, _pass == NestPass.Fill, open);
+        _visited.Clear();
+        _buildings = _scrolls = 0;
+        _lastBottom = null;
+        _scanComplete = false;
+        run.Stage(run.Live with { GoalIndex = 0, Status = _pass == NestPass.Fill ? "hatch.fill" : "hatch.final" },
+            string.Join(',', _targets));
+        if (_targets[0] == open)
+        {
+            _scrolls = _nests[_number].Scroll + 1;
+            Next(Phase.Enter, run);
+        }
+        else Next(Phase.Leave, run, 30000);
+    }
 
     private void BeginVisit(RunContext run)
     {
@@ -28,6 +60,7 @@ public sealed partial class HomeTask
         _scanComplete = _partial = false;
         _visited.Clear();
         _measuredPlans.Clear();
+        if (_hatch) StartNestVisit();
         _targets = null;
         var index = schedule.Index;
         if (!_hatch && index.Mill > 0 && now - index.MillChecked < TimeSpan.FromHours(6))
@@ -47,7 +80,7 @@ public sealed partial class HomeTask
         }
         if (job.Building > 0)
         {
-            _targets = [job.Building];
+            _targets = _hatch && job.VisitNests is { Length: > 0 } due ? due : [job.Building];
             _surveyTargets = true;
         }
         run.Update(run.Live with { GoalIndex = 0, Status = _targets == null ? "home.scanning" : "home.locating" });
@@ -72,6 +105,7 @@ public sealed partial class HomeTask
         _targets = null;
         _visited.Clear();
         _measuredPlans.Clear();
+        if (_hatch) StartNestVisit();
         _buildings = _scrolls = 0;
         _lastBottom = null;
         Next(inside ? Phase.Leave : Phase.Search, run, 90000);
@@ -171,7 +205,8 @@ public sealed partial class HomeTask
         _measuredPlans[_number] = plan;
         run.Stage(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
             $"NO.{_number} / [{string.Join(", ", _times)}] s / {plan.Visit.ToLocalTime():MM-dd HH:mm}");
-        return Finish(run, _idle > 0 && !_eggsExhausted ? "home.partial" : null);
+        if (_claims > 0) _refill.Add(_number);
+        return Finish(run);
     }
 
     private void PublishPlans()
@@ -184,6 +219,6 @@ public sealed partial class HomeTask
             Nests = plans.OrderBy(p => p.Number).ToArray() };
         if (job.AutoVisit)
             foreach (var p in _measuredPlans.Values)
-                armVisit(p.Number, p.Seconds.Length == 0 ? default : p.Ends ?? p.Visit, p.Ends == null);
+                armVisit(p.Number, HomeSchedule.NestAlarm(p, _refill.Contains(p.Number)), p.Ends == null);
     }
 }

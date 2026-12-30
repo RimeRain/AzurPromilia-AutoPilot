@@ -8,7 +8,7 @@ public sealed partial class HomeTask
     private EggPage? _eggPage, _observedPage;
     private long _selectedSince;
     private int _topY, _nestRechecks;
-    private bool _eggsExhausted, _uncertainEgg;
+    private bool _eggsExhausted, _uncertainEgg, _restoreEgg;
     private string? _submittedEgg;
 
     private void ResetEggList()
@@ -16,8 +16,16 @@ public sealed partial class HomeTask
         _egg = 0;
         _topY = 0;
         _eggPage = _observedPage = null;
-        _eggsExhausted = _uncertainEgg = false;
+        _eggsExhausted = _uncertainEgg = _restoreEgg = false;
         _submittedEgg = null;
+    }
+
+    private void ResumeEggList()
+    {
+        _observedPage = null;
+        _submittedEgg = null;
+        _restoreEgg = _eggPage != null;
+        _topY = 0;
     }
 
     private bool OnEggPage(Scene scene) => _eggPage is { } page &&
@@ -63,10 +71,36 @@ public sealed partial class HomeTask
         }
         if (_eggPage is { } previous && !previous.Matches(thumb, page.FirstY))
         {
-            if (thumb.Y <= previous.Thumb.Y || thumb.Height == 0) return StepResult.Continue;
-            _egg = 5 * page.Overlap(previous, grid.Height);
+            if (_restoreEgg)
+            {
+                // A reopened nest may start at the top. Scroll without re-reading checked eggs.
+                int cell = EggSelection.ResumeCell(previous, page, _egg, grid.Height);
+                if (cell < 0 || bottom && cell > rows * 5)
+                {
+                    ResetEggList();
+                    return StepResult.Continue;
+                }
+                if (cell >= rows * 5 && !bottom)
+                {
+                    if (thumb.Y > _topY)
+                    {
+                        _topY = thumb.Y;
+                        _deadline = run.NowMs + 9000;
+                    }
+                    _observedPage = null;
+                    game.Act(run, scene, new(InputKind.Scroll, From: grid.Center, Value: -240), 1000);
+                    return StepResult.Continue;
+                }
+                _egg = cell;
+            }
+            else
+            {
+                if (thumb.Y <= previous.Thumb.Y || thumb.Height == 0) return StepResult.Continue;
+                _egg = 5 * page.Overlap(previous, grid.Height);
+            }
             _deadline = run.NowMs + 9000;
         }
+        _restoreEgg = false;
         _eggPage = page;
         while (_egg < rows * 5 && !hits.ContainsKey("egg" + _egg)) _egg++;
         if (_egg < rows * 5)
@@ -79,8 +113,8 @@ public sealed partial class HomeTask
         }
         if (bottom)
         {
-            _eggsExhausted = !_uncertainEgg;
-            return SettleQueue(run);
+            _eggsExhausted = true;
+            return Finish(run, _uncertainEgg ? "home.partial" : null);
         }
         _observedPage = null;
         game.Act(run, scene, new(InputKind.Scroll, From: grid.Center, Value: -240), 1000);
