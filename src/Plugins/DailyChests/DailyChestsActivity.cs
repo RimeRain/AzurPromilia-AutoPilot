@@ -98,6 +98,7 @@ public sealed partial class DailyChestsActivity : IActivity
     public event Action<RunContext, Route>? SegmentStarted;
     private int _waypointIndex;
     private int _firstPendingWaypoint;
+    private bool _launchTeleportRetried;
     private GroundTravel? _travel;
     private bool _targetSet;
     private bool _continuous;
@@ -233,7 +234,8 @@ public sealed partial class DailyChestsActivity : IActivity
             ? ChestFlightMath.DepartureClearGroundLaunchAdjustSeconds(clearLaunch, _flightOptions)
             : 0;
         _travel ??= GroundTravel.ForStationaryCommands(_game, _atlas, segment.Route, teleportLift, groundLaunchAdjust,
-            (sec, extra, speed) => ChestFlightMath.StationaryHoldSeconds(sec, extra, _flightOptions, speed));
+            (sec, extra, speed) => ChestFlightMath.StationaryHoldSeconds(sec, extra, _flightOptions, speed),
+            retryTeleportOnLaunchFailure: !_launchTeleportRetried);
 
         if (_mode == Mode.Handoff)
         {
@@ -432,6 +434,15 @@ public sealed partial class DailyChestsActivity : IActivity
             return StepResult.Continue;
         }
         if (arrival != Arrival.Confirmed) ChestHeight.Clear(run, arrival.ToString());
+        if (arrival == Arrival.RetryTeleport)
+        {
+            // Re-enter the same segment at its mandatory TP. Keep ledger, resume cursor and counters.
+            _launchTeleportRetried = true;
+            run.Release();
+            run.Stage("dailyChests.retryLaunchTeleport", $"{segment.SegmentId} wp={_waypointIndex} retry=1/1");
+            RewindSegment();
+            return StepResult.Continue;
+        }
         if (arrival == Arrival.Unavailable || (arrival == Arrival.Skip && segment.TouchdownResetsByWaypointIndex != null))
         {
             // Fatal session-level block (e.g. session.blocked / nav.menuBlocked) must stop cleanly instead of cascading skips.
@@ -725,6 +736,7 @@ public sealed partial class DailyChestsActivity : IActivity
         _walkApproach = null;
         _travelBoss.Reset();
         _segmentIndex++;
+        _launchTeleportRetried = false;
         _firstPendingWaypoint = 0;
         RewindSegment();
     }

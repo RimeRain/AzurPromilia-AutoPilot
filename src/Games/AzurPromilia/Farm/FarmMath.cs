@@ -462,9 +462,6 @@ internal static class FarmGuard
     public static bool LaunchFix(long now, long captured, long started) =>
         captured >= started && now - captured is >= 0 and <= 500;
 
-    internal static bool RetryLaunch(int attempt, long now, long captured, long launch, bool onFoot) =>
-        attempt == 1 && onFoot && now - launch < 4700 && LaunchFix(now, captured, launch + 3500);
-
     // A lingering combo is evidence of combat, not proof the target is still in view.
     public static TargetState Target(bool bar, bool fighting, int misses, long absentMs)
     {
