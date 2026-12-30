@@ -39,7 +39,12 @@ public sealed class HomeAlarm
     public Job[] DueGroup(DateTimeOffset now, long generation)
     {
         if (generation != _generation || Visits.Length == 0 || Due > now) return [];
-        return Group().Select(v => v.Job with { Building = v.Number, Rounds = 1, Rescan = false,
+        var due = Group().ToArray();
+        var nests = due.Where(v => v.Module == "hatch").Select(v => v.Number).Distinct().ToArray();
+        return due.Where(v => v.Module != "hatch" || v.Number == nests[0]).Select(v => v.Job with
+        {
+            Building = v.Number, Rounds = 1, Rescan = false,
+            VisitNests = v.Module == "hatch" ? nests : null,
             Home = v.Job.Home! with { Modules = [v.Module], Harvest = false } }).ToArray();
     }
     public long Generation => _generation;
@@ -125,6 +130,9 @@ public sealed class HomeSchedule
     public static int[] Due(NestPlan[] plans, DateTimeOffset now) => plans
         .Where(p => p.Visit <= now.AddMinutes(10) && p.Checked <= now.AddMinutes(-5))
         .OrderBy(p => p.Scroll).Select(p => p.Number).ToArray();
+
+    public static DateTimeOffset NestAlarm(NestPlan plan, bool collectedAfterFill) =>
+        plan.Seconds.Length == 0 && !collectedAfterFill ? default : plan.Ends ?? plan.Visit;
 
     public static NestPlan? NextCompletion(NestPlan[] plans) =>
         plans.Where(p => p.Ends != null).MinBy(p => p.Ends) ?? plans.MinBy(p => p.Visit);
