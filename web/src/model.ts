@@ -549,9 +549,15 @@ export interface CodexState {
   logs: string[]
 }
 
+export type NotifyKind = 'discord' | 'weCom' | 'feishu' | 'serverChan' | 'webhook'
+export type NotifyTarget = { id: string; kind: NotifyKind; address: string; secret: string }
+export type NotifyOptions = { targets: NotifyTarget[]; events: string[] }
 export type AlertSound = { enabled: boolean; count: number; name?: string }
 
 export interface Commands {
+  notifySettings: [void, NotifyOptions]
+  setNotify: [NotifyOptions, NotifyOptions]
+  testNotify: [NotifyTarget, NotifyOptions]
   alertSound: [void, AlertSound]
   chooseAlertSound: [void, AlertSound]
   setAlertSound: [{ enabled?: boolean; count?: number; reset?: boolean }, AlertSound]

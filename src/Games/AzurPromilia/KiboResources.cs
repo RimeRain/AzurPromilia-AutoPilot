@@ -1,11 +1,16 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Apap.Core;
 
 namespace Apap.Games.AzurPromilia;
 
-public sealed record KiboEvidence(string Url, DateTimeOffset Time, string Reason, double X, double Y, bool World);
+public sealed record KiboEvidence(string Url, DateTimeOffset Time, string Reason, double X, double Y, bool World)
+{
+    /// <summary>The icon's centre as a fraction of the picture. Null when only a later replay saw it.</summary>
+    [JsonIgnore] public (double X, double Y)? Icon { get; init; }
+}
 public sealed record KiboInfo(KiboSite[] Sites, KiboEvidence[] Evidence, string RouteName, string Source,
     long? RunId, int Observations, KiboAnchor? Habitat = null, string? Association = null);
 
@@ -23,7 +28,7 @@ public sealed partial class KiboResources
     private int _retainedBytes;
 
     private sealed record Document(string MapId, string Version, int SourceWidth, int SourceHeight, KiboSite[] Sites);
-    private sealed record Mark(string Kind, bool InWorld);
+    private sealed record Mark(string Kind, bool InWorld, double Dx = 0, double Dy = 0);
     private sealed record Observed(Mark Hit, string Track);
     private sealed record Shot(string File, string MapId, long Run, DateTimeOffset Time,
         WorldPoint Position, string Reason, string Sha256, Observed[] Hits, string[]? Approved, long? ApprovedAfter);
@@ -217,7 +222,8 @@ public sealed partial class KiboResources
                     "review" => "kibo.review", "confirmation" => "kibo.confirmation", _ => "kibo.distance"
                 };
                 evidence.Add(new(Host + "evidence/" + key, shot.Time, why,
-                    shot.Position.X, shot.Position.Y, !replay && hit!.Hit.InWorld));
+                    shot.Position.X, shot.Position.Y, !replay && hit!.Hit.InWorld)
+                    { Icon = replay ? null : ((92 + Vision.Compass.OffsetX + hit!.Hit.Dx) / 184, (92 + Vision.Compass.OffsetY + hit.Hit.Dy) / 184) });
             }
             catch (Exception e) when (Missing(e)) { /* Ignore a partial final line or unavailable individual crop. */ }
         }

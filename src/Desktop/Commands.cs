@@ -282,6 +282,7 @@ internal sealed partial class Workbench
                 };
                 using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url)
                     { UseShellExecute = true })) return true;
+            case "notifySettings" or "setNotify" or "testNotify": return await NotifyCommand(command, body, cancel).ConfigureAwait(false);
             case "wikiSpecies": return SpeciesNames();
             case "updateWiki":
                 await UpdateWiki(cancel).ConfigureAwait(false);

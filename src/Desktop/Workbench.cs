@@ -722,7 +722,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (workflow?.Shutdown > 0) _homeAlarm.Cancel();
             generation = _homeAlarm.NewRun();
             _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
-                workflow?.Shutdown > 0 ? null : DueVisits);
+                workflow?.Shutdown > 0 ? null : DueVisits, ReportPatrol);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }

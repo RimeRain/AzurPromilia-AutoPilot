@@ -573,7 +573,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
             if (_survey.Review != ReviewEvent.None)
                 run.Log.Add(_survey.Review switch {
                     ReviewEvent.Started => "discovery.review", ReviewEvent.Passed => "discovery.verified",
-                    _ => "discovery.unverified" });
+                    _ => "discovery.unverified" }, _survey.Review == ReviewEvent.Passed ? string.Join(' ', _survey.Approved) : "");
             if (_archive.Patrol is { } patrol)
             {
                 if (_survey.ReusedView) return false;
