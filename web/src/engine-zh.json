@@ -475,7 +475,7 @@
   "harvest.openMenu": "从主界面打开菜单，等待家园入口",
   "ap.smelt": "自动熔炼",
   "smelt.found": "扫描到的生产建筑编号",
-  "smelt.recheck": "正在重新确认熔炼界面",
+  "smelt.recheck": "正在重新确认生产界面",
   "smelt.ambiguous": "建筑识别结果有冲突，已停止排产",
   "smelt.enter": "正在检查生产队列",
   "smelt.collected": "已领取成品",

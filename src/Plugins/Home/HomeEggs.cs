@@ -22,6 +22,8 @@ public sealed partial class HomeTask
 
     private void ResumeEggList()
     {
+        // A submitted egg moves to the front. Never offer it to another nest on an uncertain result.
+        if (_submittedEgg != null && _eggPage != null) _egg++;
         _observedPage = null;
         _submittedEgg = null;
         _restoreEgg = _eggPage != null;
