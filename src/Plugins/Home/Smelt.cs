@@ -5,7 +5,7 @@ using Apap.Games.AzurPromilia.Vision;
 namespace Apap.Plugins.Home;
 
 public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildings buildings, HomeSchedule schedule,
-    string module, int targetBuilding, Action<int, DateTimeOffset, bool>? plan) : IActivity
+    string module, int targetBuilding, Action<int, DateTimeOffset, bool>? plan, string returnPage) : IActivity
 {
     public string Label => "ap.smelt";
     public int Actions => _actions;
@@ -135,7 +135,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         }
         if (_phase is Phase.Scan or Phase.Locate or Phase.Return)
         {
-            var state = game.Navigation.Go(game, scene, _phase == Phase.Return ? "ap.world" : "ap.buildings", run);
+            var state = game.Navigation.Go(game, scene, _phase == Phase.Return ? returnPage : "ap.buildings", run);
             if (state == NavigationState.Unavailable) return run.Unavailable("nav.unavailable");
             if (state != NavigationState.Ready) return StepResult.Continue;
             if (_phase != Phase.Return) return Search(scene, run);

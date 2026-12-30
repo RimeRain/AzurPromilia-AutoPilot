@@ -29,6 +29,9 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     [System.Text.Json.Serialization.JsonIgnore]
     public int Building { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int[]? VisitNests { get; init; }
+
     // The playlist copied into this step, independent of the plugin and the current subscription.
     public PackVersion? SourcePack { get; init; }
 
