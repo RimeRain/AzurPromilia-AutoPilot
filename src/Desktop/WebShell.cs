@@ -322,7 +322,7 @@ internal sealed partial class Shell
                 FileName = "APAP-" + ReadFileName(body.GetProperty("plan").GetProperty("name").GetString()) + ".workflow.json"
             },
             "importRoute" => new OpenFileDialog { Title = T("dialog.route"), Filter = T("filter.json") },
-            "importPack" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
+            "importPack" or "importCommunity" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
             "exportPack" or "exportRoute" or "exportPlaylist" => new SaveFileDialog
             {
                 Title = T("dialog.export"), Filter = T("filter.zip"), FileName = "APAP-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
@@ -426,7 +426,7 @@ internal sealed partial class Shell
             int? epoch = message.TryGetProperty("epoch", out var stamp) && stamp.ValueKind == JsonValueKind.Number &&
                 stamp.TryGetInt32(out int value) ? value : null;
             if (_remote != null && command == "pause") InvalidatePendingControl();
-            if (_remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "resume" or "sessionLaunch")
+            if (_remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "communityRun" or "resume" or "sessionLaunch")
             {
                 // The renderer counts pauses too; only emergency edges advance the worker pipe.
                 epoch -= Volatile.Read(ref _pauseSequence);

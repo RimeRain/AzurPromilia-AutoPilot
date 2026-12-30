@@ -274,7 +274,8 @@ public sealed partial class Engine : IAsyncDisposable
 
     // Build and release activities off the UI thread. The next queue cannot overtake a retiring decision.
     public void Start(Job[] jobs, Func<Job, IActivity> create, Workflow? workflow = null, Action? shutdown = null,
-        string? gameLocale = null, Func<Job[]>? dueVisits = null, Action<long, long, bool>? ended = null)
+        string? gameLocale = null, Func<Job[]>? dueVisits = null, Action<long, long, bool>? ended = null,
+        Action<ModuleLog, bool>? queueReport = null)
     {
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         FlowProgress? progress = workflow == null ? null :
@@ -319,7 +320,7 @@ public sealed partial class Engine : IAsyncDisposable
                 void Finished() { early = false; Finish(); }
                 try
                 {
-                    if (workflow == null) await ExecuteQueue(queue, life.Token, create);
+                    if (workflow == null) await ExecuteQueue(queue, life.Token, create, report: queueReport);
                     else await ExecuteWorkflow(workflow, queue, create, shutdown, progress!, Finished, life.Token);
                     early = false;
                 }

@@ -1,9 +1,23 @@
 using Apap.Core;
+using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
 public sealed partial class GameVision : IDisposable
 {
+    // Shared by offline diagnostics only. A still image never owns a capture or input endpoint.
+    public static Frame Photograph(byte[] data)
+    {
+        using var image = Cv2.ImDecode(data, ImreadModes.Color);
+        if (image.Empty()) throw new InvalidDataException("vision.image");
+        int stride = checked(image.Width * 4);
+        var bytes = new byte[checked(stride * image.Height)];
+        using var target = Mat.FromPixelData(image.Height, image.Width, MatType.CV_8UC4, bytes);
+        Cv2.CvtColor(image, target, ColorConversionCodes.BGR2BGRA);
+        return new Frame(0, 0, 0, image.Width, image.Height, stride, bytes,
+            new PixelRect(0, 0, image.Width, image.Height), CaptureMode.Auto, pooled: false);
+    }
+
     private readonly ScreenRules rules;
     internal bool Fury(Frame frame) => rules.Areas.TryGetValue("bossFury", out var zone) &&
         BossBar.Fury(frame, zone.Bounds(frame.Content), out _, out _, out _);

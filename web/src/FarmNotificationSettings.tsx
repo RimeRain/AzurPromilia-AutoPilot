@@ -18,7 +18,7 @@ export default function FarmNotificationSettings() {
   const seq = useRef(0)
   const { run, busy } = useAction()
   const open = state?.enabled || manage
-  const polling = open && !state?.webhook && state?.state === 'waiting'
+  const polling = open && !state?.webhook && state?.state === 'waiting' && issue !== 'notify.challenge'
   const expires = Math.floor(state?.expires ?? 0)
 
   useEffect(() => {
@@ -65,7 +65,13 @@ export default function FarmNotificationSettings() {
   function edit(change: Edit) {
     void run(async () => {
       seq.current++
-      const result = await request('farmNotifications', change)
+      let result: FarmNotificationState
+      try { result = await request('farmNotifications', change) }
+      catch (err) {
+        if (!(err instanceof Error) || err.message !== 'notify.challenge') throw err
+        setIssue('notify.challenge')
+        return
+      }
       if (result.state === 'none' && ['confirm', 'status'].includes(change.op)) notify(t('farmNotify.expired'))
       setState(result)
       setIssue('')
