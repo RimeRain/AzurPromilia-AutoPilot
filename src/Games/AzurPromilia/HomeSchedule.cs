@@ -131,6 +131,14 @@ public sealed class HomeSchedule
         .Where(p => p.Visit <= now.AddMinutes(10) && p.Checked <= now.AddMinutes(-5))
         .OrderBy(p => p.Scroll).Select(p => p.Number).ToArray();
 
+    public static HomeIndex RecordNest(HomeIndex index, NestPlan plan)
+    {
+        // A moved nest can leave three old numbers in the cache until the survey finishes.
+        var others = (index.Nests ?? []).Where(p => p.Number != plan.Number).OrderByDescending(p => p.Checked).ToArray();
+        return index with { Nests = others.Take(2).Append(plan).OrderBy(p => p.Number).ToArray(),
+            Scanned = others.Length > 2 ? default : index.Scanned };
+    }
+
     public static DateTimeOffset NestAlarm(NestPlan plan, bool collectedAfterFill) =>
         plan.Seconds.Length == 0 && !collectedAfterFill ? default : plan.Ends ?? plan.Visit;
 

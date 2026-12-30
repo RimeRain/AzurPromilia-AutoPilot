@@ -32,7 +32,7 @@ public sealed class HomeHub : IActivity
     {
         _game = game;
         var h = job.Home!;
-        if (job.Rescan) buildings.Clear();
+        if (job.Rescan || !buildings.Complete) buildings.Clear();
         var seed = h.Modules.Contains("seed") ? h.Seed : null;
         if (seed?.Buy == true) _steps.Enqueue(new SeedBuy(game, schedule));
         if (h.Harvest) _steps.Enqueue(new Harvest(game, buildings, schedule, true, false));
@@ -66,7 +66,17 @@ public sealed class HomeHub : IActivity
     public void Reset(long releasedAt) => _steps.Peek().Reset(releasedAt);
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
     {
-        var result = await _steps.Peek().AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
+        var step = _steps.Peek();
+        var result = await step.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
+        if (result == StepResult.Unavailable || result == StepResult.Partial && step is Harvest or SeedAdd)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (_game.BlockedReason != null || run.FailureReason is not ("home.missing" or "home.topMissing" or
+                "home.incompleteScan" or "smelt.ambiguous" or "smelt.unconfirmed" or "seed.unavailable" or "harvest.timeout") ||
+                !await _game.CanResumeHomeAsync(frame, run, cancel).ConfigureAwait(false)) return StepResult.Unavailable;
+            run.Warn(run.FailureReason);
+            result = StepResult.Partial;
+        }
         if (result is not (StepResult.Done or StepResult.Partial)) return result;
         _partial |= result == StepResult.Partial;
         _actions += _steps.Dequeue() switch { Smelt production => production.Actions, HomeTask task => task.Actions,

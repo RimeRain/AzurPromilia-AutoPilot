@@ -12,6 +12,9 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
     public int Count => 3;
     private enum Phase { Scan, Locate, Enter, Identify, Inspect, Claim, Select, Quality, Maximum, Adjust, Verify, Return }
     private Phase _phase;
+    private bool Preparing => _phase is >= Phase.Select and <= Phase.Adjust;
+    private bool _reselected;
+    private int _topAttempts;
     private readonly List<(string Kind, int Number)> _confirmed = [];
     private int[] _probes = [];
     private int _probe;
@@ -23,10 +26,12 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
     private (string Kind, int Number, int Offset)[] _units = [];
     private int _unit, _item, _free, _expected, _target, _actions, _scrolls;
     private string? _lastBottom;
+    private HomeBuildings.Jump _jump;
     private long _deadline, _frame = -1;
     private bool _partial;
     private QueueTime _queue = new();
     private Scene? _pendingBatch;
+    private Scene? _lastView;
     private bool _descending;
     private PixelRect? _thumb, _end;
 
@@ -50,10 +55,11 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
     public void Reset(long releasedAt)
     {
         game.Reset();
+        _lastView = null;
         _descending = false;
         _thumb = _end = null;
         _deadline = 0;
-        if (_phase is Phase.Select or Phase.Quality or Phase.Maximum or Phase.Adjust) _phase = Phase.Inspect;
+        if (Preparing) _phase = Phase.Inspect;
     }
 
     private void Next(Phase phase, RunContext run)
@@ -83,24 +89,48 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         if (run.NowMs > _deadline)
         {
             if (_phase is Phase.Scan or Phase.Return || Probing) return run.Unavailable("home.timeout");
-            run.Fail("smelt.unconfirmed", $"NO.{_units[_unit].Number} / {_phase}");
+            string detail = $"NO.{_units[_unit].Number} / {_phase}";
+            if (_item < 4)
+            {
+                var order = orders[_units[_unit].Offset + _item];
+                detail += $" slot={_item + 1} recipe={order.Recipe} high={order.High} quantity={order.Quantity}";
+            }
+            if (_lastView is { } view)
+                detail += $" last={view.Page}#{view.FrameId} overlay={view.Overlay ?? "-"} hits={string.Join(',', view.Hits.Keys)}";
+            if (Preparing && !_reselected)
+            {
+                _reselected = true;
+                run.Stage("smelt.recheck", detail);
+                Next(Phase.Inspect, run);
+                return StepResult.Continue;
+            }
+            run.Fail("smelt.unconfirmed", detail);
             _partial = true;
+            if (Preparing || (_phase == Phase.Inspect && _reselected))
+            {
+                AdvanceItem();
+                Next(Phase.Inspect, run);
+                return StepResult.Continue;
+            }
+            if (_queue.End != default) plan?.Invoke(_units[_unit].Number, _queue.End, _queue.Estimated);
             FinishUnit(run);
             return StepResult.Continue;
         }
         var scene = await game.ObserveAsync(frame, run, cancel, awaitingReward: _phase == Phase.Claim,
             homeTarget: Label, identifyingBuilding: _phase == Phase.Identify,
-            insideProduction: _phase is >= Phase.Inspect and <= Phase.Verify && _deadline - run.NowMs > 6000).ConfigureAwait(false);
+            insideProduction: _phase is >= Phase.Inspect and <= Phase.Verify &&
+                (_deadline - run.NowMs > 6000 || (Preparing && !_reselected))).ConfigureAwait(false);
         if (game.BlockedReason is { } blocked) return run.Unavailable(blocked);
         if (_continuity != game.Discontinuity)
         {
             _continuity = game.Discontinuity;
             _lastFree = -1;
             if (_phase is Phase.Claim or Phase.Verify) _retryAt = long.MaxValue;
-            if (_phase is Phase.Select or Phase.Quality or Phase.Maximum or Phase.Adjust) Next(Phase.Inspect, run);
+            if (Preparing) Next(Phase.Inspect, run);
         }
         if (scene == null || scene.FrameId == _frame) return StepResult.Continue;
         _frame = scene.FrameId;
+        _lastView = scene;
         if (_phase is Phase.Enter or Phase.Identify && scene.Page == "ap.buildings" &&
             scene.Overlay == null && !scene.Hits.ContainsKey("danger") && Retry(scene, run, _button))
         {
@@ -178,9 +208,11 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         }
         if (_scrolls == 0 && !hits.ContainsKey("buildingTop"))
         {
+            if (_topAttempts++ >= 4) return run.Unavailable("home.topMissing");
             game.Act(run, scene, new(InputKind.Scroll, From: hits["buildingList"].Center, Value: 2400), 1100);
             return StepResult.Continue;
         }
+        _topAttempts = 0;
         int number = Probing ? _probes[_probe] : _units[_unit].Number;
         string kind = Probing ? buildings.Smelters.First(u => u.Number == number).Kind : _units[_unit].Kind;
         // The list can be obscured. Use only a live, row-anchored cell and verify its title inside.
@@ -188,6 +220,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         if (Probing || !hits.ContainsKey(key)) key = "cell." + number;
         if (game.Click(run, scene, key, 1000))
         {
+            _jump.Found(buildings, schedule, kind, number, _scrolls);
             run.Stage("smelt.enter", $"NO.{number}");
             _identifyAt = run.NowMs + 3000;
             _button = key;
@@ -195,14 +228,15 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
             return StepResult.Continue;
         }
         int steps = buildings.Scroll(kind, number);
-        if (_scrolls == 0 && steps > 0)
+        if (_scrolls == 0 && _jump.Start(game, scene, run, number, steps))
         {
             _scrolls = steps;
-            game.Act(run, scene, new(InputKind.Scroll, From: hits["buildingList"].Center, Value: -240 * steps), 1200);
             return StepResult.Continue;
         }
-        if (HomeBuildings.ReachedEnd(ref _lastBottom, HomeBuildings.Bottom(scene),
-            game.BuildingRowMoved || hits.ContainsKey("shortRow")) || _scrolls >= 36)
+        bool end = HomeBuildings.ReachedEnd(ref _lastBottom, HomeBuildings.Bottom(scene),
+            game.BuildingRowMoved || hits.ContainsKey("shortRow")) || _scrolls >= 36;
+        if (_jump.Retry(game, scene, run, end, ref _scrolls, ref _lastBottom)) return StepResult.Continue;
+        if (end)
         {
             if (Probing) return run.Unavailable("home.incompleteScan", $"NO.{number}");
             _partial = true;
@@ -218,13 +252,23 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
 
     private void BeginUnit(RunContext run)
     {
+        _lastView = null;
+        _jump = default;
         _lastBottom = null;
         _queue = new();
         _pendingBatch = null;
         _item = _scrolls = 0;
+        _reselected = false;
         _descending = false;
         _thumb = _end = null;
         Next(Probing || _unit < _units.Length ? Phase.Locate : Phase.Return, run);
+    }
+
+    private void AdvanceItem()
+    {
+        _item++;
+        _reselected = _descending = false;
+        _thumb = _end = null;
     }
 
     private void FinishUnit(RunContext run)
@@ -257,7 +301,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
             _queue.Add(_pendingBatch);
             _pendingBatch = null;
             run.Stage(run.Live with { CompletedActions = ++_actions, Status = "smelt.scheduled" }, $"actions={_actions}");
-            _item++;
+            AdvanceItem();
             Next(Phase.Inspect, run);
         }
         int offset = _units[_unit].Offset;
@@ -274,7 +318,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
                 }
             if (Has("readySlot")) return;
             _queue.Observe(scene, free);
-            if (free > 0 && module is "craft" or "cook" && !Has("tabReady"))
+            if (free > 0 && _item < 4 && module is "craft" or "cook" && !Has("tabReady"))
             {
                 if (_tabClicks < 3 && game.Click(run, scene, "catalogTab", 1200)) _tabClicks++;
                 return;
@@ -312,7 +356,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
                     if (Has("dimmed" + id))
                     {
                         run.Stage("home.dimmed");
-                        _item++;
+                        AdvanceItem();
                         continue;
                     }
                     if (game.Click(run, scene, "recipe" + id, 500))
@@ -323,7 +367,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
                     _partial = true;
                     run.Stage("smelt.absent", $"{_item + 1}");
                 }
-                _item++;
+                AdvanceItem();
             }
             plan?.Invoke(_units[_unit].Number, _queue.End, _queue.Estimated);
             FinishUnit(run);
@@ -353,7 +397,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         {
             if (_phase == Phase.Verify) return;
             run.Stage("smelt.shortage", $"{_item + 1}");
-            _item++;
+            AdvanceItem();
             Next(Phase.Inspect, run);
             return;
         }
@@ -380,7 +424,8 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         if (_phase is Phase.Select or Phase.Quality) _target = order.Quantity;
         else if (_phase == Phase.Maximum)
         {
-            // MAX can already be selected. Confirm once if the first click had no visible effect.
+            // MAX can already be selected, including when stock only allows one.
+            if (amount < _before) return;
             if (amount == _before && _retryAt != long.MaxValue)
             {
                 Retry(scene, run, "maximum");
