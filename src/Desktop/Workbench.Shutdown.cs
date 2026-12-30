@@ -29,6 +29,7 @@ internal sealed partial class Workbench
         {
             _intent++;
             _codexStop?.Cancel();
+            _communityStop?.Cancel();
             _ = _cloudStarting?.CancelAsync();
             Step("engine.stop", _engine.Stop);
             return Task.WhenAll(

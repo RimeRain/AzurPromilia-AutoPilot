@@ -55,6 +55,10 @@ docker compose up -d --build --wait
 
 ## 接入 ChatLuna v2
 
+APAP 默认通知入口为 `https://notify.88480721.xyz:8443/api/notify/v1/`。桌面端和 ChatLuna 访问同一个中转。旧工坊网关仍使用原数据库，已有设备无需重新绑定。工坊页面与通知入口分别维护。
+
+独立网关的部署、续证和回滚见 [edge/README.md](edge/README.md)。
+
 将 `chatluna/index.mjs`、`chatluna/commands.mjs` 放到宿主的 `data/extensions/apap-notify/v1/`，通过安全通道将适配端密钥放到宿主工作目录下的 `data/.apap-notify/adapter.key`，仅运行账号可读。依赖宿主已有的 Satori、ChatLuna Schema 和 OneBot。将下面条目加入 `chatluna.yml` 的 `extensions.config` 列表，按实际工作目录、群号和域名修改。
 
 ```yaml

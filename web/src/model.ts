@@ -1,3 +1,4 @@
+import type { Args, CommunityKey, CommunityList, CommunityPanel, CommunityRequest, Outcome } from './communityModel'
 export type Point = { x: number; y: number; z?: number | null }
 export type FlightBand = { start: number; end: number; heights: number[]; floor: number; under?: boolean }
 /** Last accepted world measurement; milliseconds on the capture clock, metres and degrees north-clockwise. */
@@ -658,7 +659,7 @@ export interface Commands {
   exportRoute: [ById, string | null]
   exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
   exportPlaylist: [{ jobs: Job[] }, string | null]
-  start: [{ jobs: Job[]; workflow?: import('./workflowPlan').Schedule }, Snapshot]
+  start: [{ jobs: Job[]; workflow?: import('./workflowPlan').Schedule } | { communityTask: string }, Snapshot]
   explore: [{ mapId: string; mode: ExploreOptions }, Snapshot]
   mapOverlay: [OverlayOptions & { reset?: boolean }, Snapshot]
   combatOverlay: [CombatDisplay, Snapshot]
@@ -704,6 +705,10 @@ export interface Commands {
   mark: [{ position: Point; detail: string; mapId: string }, Discovery]
   reviewDiscovery: [{ id: number; mapId: string; state: ReviewState }, boolean]
   deleteMark: [{ id: number }, boolean]
+  community: [CommunityRequest, CommunityList | CommunityPanel]
+  importCommunity: [void, CommunityList | null]
+  communityRun: [CommunityKey & { entry: string; args: Args }, Outcome]
+  communityCancel: [void, boolean]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]
   workflowResult: [{ result: WorkflowResult; count: number; durationMs: number; sourcePack?: Version; action?: 'exportWorkflow' | 'exportPlaylist' }, boolean]

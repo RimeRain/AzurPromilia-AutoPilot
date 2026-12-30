@@ -10,7 +10,7 @@ namespace Apap.Desktop;
 internal sealed class FarmNotifications
 {
     internal const string PrivateFile = "farm-notifications.dpapi";
-    private const string DefaultRelay = "https://ap.88480721.xyz/api/notify/v1/";
+    private const string DefaultRelay = "https://notify.88480721.xyz:8443/api/notify/v1/";
     internal sealed record Edit(string Op, bool? Enabled = null, string? Url = null, string? Secret = null,
         string? Challenge = null);
     private sealed record Settings(bool Enabled = false, bool Webhook = false, string? Url = null,
@@ -41,6 +41,9 @@ internal sealed class FarmNotifications
             {
                 byte[] plain = ProtectedData.Unprotect(JsonFile.Read<byte[]>(_file), null, DataProtectionScope.CurrentUser);
                 _current = JsonSerializer.Deserialize<Settings>(plain, JsonFile.Options) ?? new();
+                // Both official endpoints use the same relay database. Leave self-hosted credentials on their own host.
+                if (_current.Relay == "https://ap.88480721.xyz/api/notify/v1/")
+                    _current = _current with { Relay = DefaultRelay };
                 // A former empty Webhook draft must not activate a previously bound QQ account.
                 if (_current.Webhook && _current.Url == null) _current = _current with { Enabled = false, Webhook = false };
             }
@@ -98,7 +101,11 @@ internal sealed class FarmNotifications
                         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
                         timeout.CancelAfter(TimeSpan.FromSeconds(9));
                         using var response = await Http.SendAsync(msg, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                        if (Challenge(response)) { _log.Add("notify.challenge"); break; }
+                        if (Challenge(response))
+                        {
+                            _log.Add("notify.challenge", ChallengeDetail(response, settings.Webhook ? "webhook" : "event"));
+                            break;
+                        }
                         if (response.IsSuccessStatusCode)
                         {
                             if (!settings.Webhook)
@@ -145,7 +152,16 @@ internal sealed class FarmNotifications
     }
 
     private static bool Challenge(HttpResponseMessage response) =>
-        response.Headers.TryGetValues("cf-mitigated", out var values) && values.Contains("challenge");
+        response.Headers.TryGetValues("cf-mitigated", out var values) && values.Contains("challenge", StringComparer.OrdinalIgnoreCase);
+
+    // Only include the operation and the edge request ID. Never log URLs, response bodies or authorization.
+    private static string ChallengeDetail(HttpResponseMessage response, string operation)
+    {
+        string detail = $"op={operation} http={(int)response.StatusCode}";
+        if (!response.Headers.TryGetValues("cf-ray", out var values)) return detail;
+        string? id = values.FirstOrDefault()?.Split('-', 2)[0];
+        return id is { Length: 16 } && id.All(char.IsAsciiHexDigit) ? $"{detail} RayID={id}" : detail;
+    }
 
     private static async Task<Reply> Call(string relay, string op, string? token, string? challenge, CancellationToken cancel)
     {
@@ -153,7 +169,12 @@ internal sealed class FarmNotifications
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(9));
         using var response = await Http.SendAsync(msg, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-        if (Challenge(response)) throw new DataError("notify.challenge");
+        if (Challenge(response))
+        {
+            var error = new DataError("notify.challenge");
+            error.Data["notify.detail"] = ChallengeDetail(response, op);
+            throw error;
+        }
         if (response.StatusCode == HttpStatusCode.Unauthorized && token != null)
             return new("missing", null, null, 0, null, null, null, false, null);
         if (response.StatusCode == HttpStatusCode.TooManyRequests) throw new DataError("notify.limit");

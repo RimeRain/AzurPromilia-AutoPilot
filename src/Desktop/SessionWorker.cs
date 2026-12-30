@@ -113,6 +113,7 @@ internal sealed partial class Workbench
             if (_interactive) return;
             if (_closed) throw new DataError("session.guard.busy");
             _intent++; // Also invalidate a start still resolving its resources.
+            _communityStop?.Cancel();
             _engine.Pause();
             _interactive = true;
         }
@@ -380,7 +381,7 @@ internal sealed partial class SessionRpc
                     string command = request.Op == "invoke" ? request.Value.GetProperty("command").GetString()! : request.Op;
                     lock (admission)
                     {
-                        if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "resume" &&
+                        if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "communityRun" or "resume" &&
                             Stale(request)) rejection = "error.cancelled";
                         else if (command is "feedbackMark" or "stop") rejection = "error.cancelled";
                         else try { intent = w.ReceiveControl(command); }

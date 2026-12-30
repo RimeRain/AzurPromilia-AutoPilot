@@ -2,3 +2,4 @@ data/
 *.key
 .env
 __pycache__/
+edge/runtime/
