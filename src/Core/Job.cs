@@ -46,6 +46,14 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     public bool AllLinesHeld(IReadOnlySet<string> held) =>
         FarmSettings?.FindAction != "off" && Lines is { Length: > 0 } && Lines.All(held.Contains);
 
+    // Keep a partial map in the rotation; the journal still records the missed lines.
+    public bool EndsWorkflowStep(string result, bool exhausted) => result switch
+    {
+        "task.partial" => Rounds != 0 || Lines == null,
+        "task.failed" or "task.unavailable" => exhausted,
+        _ => false
+    };
+
     public bool SkipCompleted(IReadOnlyDictionary<string, bool>? results) =>
         Resume && Plan?.ResumeByRoute == true && results?.GetValueOrDefault(RouteId) == true;
 }

@@ -565,8 +565,7 @@ public sealed partial class Engine : IAsyncDisposable
                                 failure: (result is "task.unavailable" or "task.failed") && attempt.Reason.Length == 0);
                         }
                         lifetime.ThrowIfCancellationRequested();
-                        if (count != null && (result == "task.partial" ||
-                            retry >= limit && result is "task.failed" or "task.unavailable"))
+                        if (count != null && job.EndsWorkflowStep(result, retry >= limit))
                         {
                             if (job.Plan?.ReviewBatch is { } close) await close(batch, lifetime).ConfigureAwait(false);
                             return (false, null);

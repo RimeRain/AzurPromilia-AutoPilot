@@ -11,6 +11,12 @@ internal static partial class Program
         var first = new Job("farm_shiny", Lines: ["A"], Rounds: 0);
         var second = first with { Lines = ["B"] };
         tail.ValidateRounds([first, second]);
+        Check(!first.EndsWorkflowStep("task.partial", true) && !second.EndsWorkflowStep("task.partial", true),
+            "partial infinite maps stay in rotation after line failures");
+        Check((first with { Rounds = 1 }).EndsWorkflowStep("task.partial", true) &&
+            new Job("home").EndsWorkflowStep("task.partial", true), "finite partial steps still fail");
+        Check(first.EndsWorkflowStep("task.unavailable", true) && first.EndsWorkflowStep("task.failed", true) &&
+            !first.EndsWorkflowStep("task.failed", false), "infinite batches still respect retry exhaustion");
         void Reject(Workflow flow, params Job[] jobs)
         {
             try { flow.ValidateRounds(jobs); Check(false, "reject unreachable workflow steps"); }
