@@ -14,7 +14,8 @@ internal sealed partial class Workbench
         if (entry.Key is "discovery.verified" or "farm.special" or "farmShiny.hit.minimap" or "farmShiny.hit.screen")
         {
             Volatile.Write(ref _specialAlertAt, Environment.TickCount64);
-            ReportFind(entry);
+            if (entry.Key == "discovery.verified")
+                ReportFind(null, entry.Detail.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         }
     }
 

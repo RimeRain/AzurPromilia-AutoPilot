@@ -6,38 +6,42 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private const string PatrolReport = "patrol.report", PatrolEmpty = "patrol.empty", SpecialFind = "special.find";
-    private static readonly TimeSpan NotifyGrace = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan NotifyGrace = TimeSpan.FromSeconds(10);
     private readonly CancellationTokenSource _notifyStop = new();
     private readonly Lock _notifyGate = new();
     private Task _notifying = Task.CompletedTask;
-    private string NotifyFile => Path.Combine(_root, "notifications.json");
+    // Discovery callbacks and the journal writer must never wait for settings I/O.
+    private readonly Lock _notifySettingsGate = new();
+    private int _notifyRevision;
 
     private NotifyOptions NotifySettings()
     {
-        lock (_notifyGate)
-        {
-            // The window and the child session share this file, so neither keeps a copy.
-            try { if (File.Exists(NotifyFile)) return JsonFile.Read<NotifyOptions>(NotifyFile).Checked(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or DataError)
-            { _log.Add("notify.settings", ex.GetType().Name); }
-            return new([], [PatrolReport]);
-        }
+        lock (_notifySettingsGate) return NotificationStore.Read(_root);
     }
 
     private async Task<object> NotifyCommand(string command, JsonElement body, CancellationToken cancel)
     {
+        if (command == "farmNotifications")
+            return await _notifications.CommandAsync(Body<FarmNotifications.Edit>(body), cancel).ConfigureAwait(false);
         if (command == "testNotify")
         {
-            var target = Body<NotifyTarget>(body).Checked();
+            var target = Body<NotifyTarget>(body).Resolve(NotifySettings());
             await SendNotice(target, new("test", _text("notify.testTitle"), _text("notify.testText"),
                 [new(_text("notify.testTitle"), AtlasTiles.SamplePicture())]), cancel).ConfigureAwait(false);
         }
         else if (command == "setNotify")
         {
-            var next = Body<NotifyOptions>(body).Checked();
-            lock (_notifyGate) JsonFile.Save(NotifyFile, next);
+            var next = Body<NotifyOptions>(body);
+            if (next.Targets is not { Length: <= 10 } || next.Targets.Any(t => t == null)) throw new DataError("error.json");
+            lock (_notifySettingsGate)
+            {
+                var saved = NotificationStore.Read(_root);
+                next = next with { Targets = [.. next.Targets.Select(t => t.Resolve(saved))] };
+                NotificationStore.Save(_root, next.Checked());
+                Interlocked.Increment(ref _notifyRevision);
+            }
         }
-        return NotifySettings();
+        return NotificationStore.View(NotifySettings());
     }
 
     /// <summary>Send in the background. The content is only built when a destination wants the event.</summary>
@@ -46,20 +50,27 @@ internal sealed partial class Workbench
         lock (_notifyGate)
         {
             var previous = _notifying;
+            int revision = Volatile.Read(ref _notifyRevision);
             _notifying = Task.Run(async () =>
             {
                 await previous.ConfigureAwait(false);
                 try
                 {
+                    if (_notifyStop.IsCancellationRequested) return;
                     var options = NotifySettings();
-                    if (options.Targets.Length == 0 || !options.Events.Contains(id)) return;
+                    if (revision != Volatile.Read(ref _notifyRevision) ||
+                        options.Targets.Length == 0 || !options.Events.Contains(id)) return;
                     if (await create(_notifyStop.Token).ConfigureAwait(false) is not { } notice || !options.Events.Contains(notice.Event)) return;
-                    await Task.WhenAll(options.Targets.Select(async target =>
+                    var current = NotifySettings();
+                    if (!current.Events.Contains(id) || !current.Events.Contains(notice.Event)) return;
+                    await Task.WhenAll(options.Targets.Intersect(current.Targets).DistinctBy(t => (t.Kind, t.Address)).Select(async target =>
                     {
                         try { await SendNotice(target, notice, _notifyStop.Token).ConfigureAwait(false); }
                         catch (Exception error) when (error is DataError or OperationCanceledException) { /* Logged by SendNotice. */ }
                     })).ConfigureAwait(false);
                 }
+                catch (OperationCanceledException) when (_notifyStop.IsCancellationRequested) { }
+                catch (DataError error) when (error.Key == "notify.storage") { _log.Add(error.Key, failure: true); }
                 catch (Exception error) { NoteFault(error, "notify"); }
             });
         }
@@ -93,20 +104,28 @@ internal sealed partial class Workbench
         return PatrolNotice(after, through, stopped);
     });
 
-    // Follows the alert sound, so a message and a ring always mean the same find.
-    private void ReportFind(LogLine entry) => Notify(SpecialFind, async cancel =>
+    private void ReportFarmFind(FarmFind find)
     {
-        // The position and the picture are saved just after the sighting is logged.
-        string[] tracks = entry.Key == "discovery.verified" ? entry.Detail.Split(' ', StringSplitOptions.RemoveEmptyEntries) : [];
+        if (find.Action is not ("skip" or "pause")) return;
+        _notifications.Post(find.Map, find.Action, find.Evidence);
+        ReportFind(find.Id, []);
+    }
+
+    // Farm records have committed. Only a patrol review may still be waiting for evidence.
+    private void ReportFind(long? discoveryId, string[] tracks) => Notify(SpecialFind, async cancel =>
+    {
         FindView? view = null;
         string map = "";
-        for (int i = 0; i < 8 && view?.Shot == null; i++)
+        int attempts = discoveryId.HasValue ? 1 : 8;
+        for (int i = 0; i < attempts && view?.Shot == null; i++)
         {
-            await Task.Delay(1000, cancel).ConfigureAwait(false);
-            await _journal.FlushAsync(cancel).ConfigureAwait(false);
-            var found = _journal.ReadDiscoveries().LastOrDefault(m => tracks.Length > 0 ? tracks.Contains(m.Proof?.Track) :
-                m.Item.Detail.StartsWith("encounter|", StringComparison.Ordinal) && m.Item.Time >= entry.Time.AddSeconds(-5));
+            cancel.ThrowIfCancellationRequested();
+            if (!discoveryId.HasValue) await Task.Delay(1000, cancel).ConfigureAwait(false);
+            var found = _journal.ReadDiscoveries().FirstOrDefault(m =>
+                m.Item.Kind == "discovery.special" && (discoveryId.HasValue
+                    ? m.Item.Id == discoveryId : tracks.Contains(m.Proof?.Track)));
             if (found == null) continue;
+            if (found.Item.Review == "falsePositive") return null;
             map = found.Item.MapId;
             bool rough = found.Proof?.Estimate is { } span && span.Start != span.End;
             view = View(_kiboResources.Single(found, KiboCatalog), found.Item, KiboCatalog(map), NotifyAssets(map), rough);
@@ -147,6 +166,7 @@ internal sealed partial class Workbench
         var evidence = info.Evidence.Where(e => e.Icon != null).OrderByDescending(e => e.Reason == "kibo.passed")
             .ThenByDescending(e => e.World).FirstOrDefault() ?? info.Evidence.FirstOrDefault();
         byte[]? shot = evidence == null ? null : KiboImage(new Uri(evidence.Url).AbsolutePath);
+        if (shot == null && item.SceneImage is { Length: > 0 } image) shot = FoundPreview(image, mini: true);
         return new(name, place, shot, _tiles.FindPicture(located ? assets : null, item.Position, near?.At, shot, evidence?.Icon));
     }
 

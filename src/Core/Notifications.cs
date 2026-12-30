@@ -8,6 +8,13 @@ namespace Apap.Core;
 
 public sealed record NotifyTarget(string Id, string Kind, string Address, string Secret = "")
 {
+    // Blank fields from the UI reference an existing target only. Replacements never inherit a key.
+    public NotifyTarget Resolve(NotifyOptions saved)
+    {
+        if (Address != "" || Secret != "") return Checked();
+        return saved.Targets.FirstOrDefault(t => t.Id == Id && t.Kind == Kind) ?? throw new DataError("notify.settings");
+    }
+
     // The address usually contains the only credential, so it never enters a log or an error.
     public NotifyTarget Checked()
     {
@@ -26,7 +33,7 @@ public sealed record NotifyTarget(string Id, string Kind, string Address, string
 public sealed record NotifyOptions(NotifyTarget[] Targets, string[] Events)
 {
     public NotifyOptions Checked() => Targets is { Length: <= 10 } && Events is { Length: <= 64 } &&
-        Targets.DistinctBy(t => t.Id).Count() == Targets.Length
+        Targets.All(t => t != null) && Targets.DistinctBy(t => t.Id).Count() == Targets.Length
             ? this with { Targets = [.. Targets.Select(t => t.Checked())], Events = [.. Events.Distinct()] }
             : throw new DataError("error.json");
 }

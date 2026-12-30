@@ -602,11 +602,13 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
         }
     }
 
-    public string Encounter(Frame frame, PixelRect mini, IconHit hit, WorldPoint? position, RunContext run)
+    public string Encounter(Frame frame, PixelRect mini, IconHit hit, WorldPoint? position, RunContext run,
+        string evidence, Action<FarmFind>? saved)
     {
         var archive = new DiscoveryArchive(atlas, miniMetersPerPixel, sampleMeters, run.Id, run.Journal, run.Log);
         string track = Guid.NewGuid().ToString("N");
-        _review = Task.WhenAll(_review, archive.EncounterAsync(frame, mini, hit, position, run.Live.GoalIndex, track));
+        _review = Task.WhenAll(_review, archive.EncounterAsync(frame, mini, hit, position, run.Live.GoalIndex, track,
+            hit.Kind == DiscoveryVision.Special ? id => saved?.Invoke(new(id, atlas.Id, "pause", evidence)) : null));
         return track;
     }
 

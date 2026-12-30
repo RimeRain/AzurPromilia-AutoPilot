@@ -9,7 +9,7 @@
 ```powershell
 node deployment/route-hub/build.cjs
 Set-Location deployment/route-hub
-tar -cf candidate.tar Dockerfile next_main.py next_hub.py next_validation.py site/hub.js site/hub.css site/index.html
+tar -cf candidate.tar Dockerfile next_main.py next_hub.py next_validation.py notify_gateway.py site/hub.js site/hub.css site/index.html
 ```
 
 将归档解到独立构建目录。在服务器上复用已发布的 site/felis.webp 和 site/sprout-valley.webp，或用 Pillow 将旧服务的 basemaps/felis.jpg、basemaps/sprout_valley.jpg 缩至最长边 2048，按质量 82 转为对应 WebP。构建上下文只包含上述文件。基础镜像需要包含 v92 的 app 和 static，固定在已验证的 v92 标签。不要把生产环境变量、用户数据或本机线路放进上下文。

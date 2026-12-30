@@ -77,7 +77,12 @@ internal sealed class FarmLine : IActivity
                 string picture = shots.Keep(frame, FarmShots.Found);
                 _missingPicture = picture.Length == 0;
                 _saveFind = () => _journal.FoundSpecial(FarmBatch.Id, route.Id, DiscoveryVision.Special,
-                    hit.Channel, at, picture, route.MapId, origin => _savedOrigin = origin);
+                    hit.Channel, at, picture, route.MapId, (origin, id) =>
+                    {
+                        _savedOrigin = origin;
+                        game.OnFarmFind?.Invoke(new(id, route.MapId, route.FindAction,
+                            hit.Channel == "farmShiny.hit.screen" ? "screen" : "minimap"));
+                    });
                 return _saveFind();
             });
         };

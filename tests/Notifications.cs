@@ -23,6 +23,18 @@ internal static partial class Program
 
         var discord = new NotifyTarget("1", "discord", "https://discord.com/api/webhooks/1/x");
         Check(Json(Notifications.Requests(discord, brief, now).Single()()).GetProperty("content").GetString() == "**Title**\none\ntwo", "discord text");
+        var saved = new NotifyOptions([discord with { Secret = "first" }], ["special.find"]);
+        var masked = discord with { Address = "" };
+        Check(masked.Resolve(saved) == saved.Targets[0], "a saved destination can be used without returning credentials");
+        Check((masked with { Address = "https://example.org/new" }).Resolve(saved).Secret == "",
+            "editing a webhook never forwards the previous signing key");
+        foreach (var invalid in new[] { masked with { Id = "missing" }, masked with { Kind = "webhook" } })
+        {
+            bool refused = false;
+            try { invalid.Resolve(saved); }
+            catch (DataError) { refused = true; }
+            Check(refused, "a destination reference requires both matching id and kind");
+        }
         var many = Notifications.Requests(discord, brief with { Pictures = Pictures(12) }, now);
         string first = Body(many[0]()), second = Body(many[1]());
         Check(many.Count == 2 && first.Contains("files[9]") && !first.Contains("files[10]") && second.Contains("files[1]") &&

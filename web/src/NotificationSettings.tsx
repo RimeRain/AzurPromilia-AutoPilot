@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { BellRing, Pencil, Plus, Send, Trash2 } from 'lucide-react'
 import { desktop, request } from './bridge'
 import type { NotifyKind, NotifyOptions, NotifyTarget } from './model'
+import FarmNotificationSettings from './FarmNotificationSettings'
 import SpecialAlertSettings from './SpecialAlertSettings'
 import { t } from './text'
 import { Blank, Caption, Dialog, Field, IconButton, notify, report, Switch, useAction } from './ui'
@@ -43,13 +44,8 @@ export default function NotificationSettings() {
     <section className="panel panel-section stack">
       <Caption>{t('notify.whenFound')}</Caption>
       <SpecialAlertSettings />
-      {toggle('special.find')}
     </section>
-    <section className="panel panel-section stack">
-      <Caption>{t('notify.whenPatrolled')}</Caption>
-      {toggle('patrol.report')}
-      {toggle('patrol.empty', !on('patrol.report'))}
-    </section>
+    <FarmNotificationSettings />
     <section className="panel panel-section stack">
       <Caption side={<button className="button compact" disabled={disabled || targets.length >= 10}
         onClick={() => setDraft({ id: crypto.randomUUID(), kind: 'discord', address: '', secret: '' })}>
@@ -59,12 +55,15 @@ export default function NotificationSettings() {
       {options && !targets.length && <small>{t('notify.empty')}</small>}
       {targets.map(target => <div className="h-stack" key={target.id}>
         <strong>{t('notify.kind.' + target.kind)}</strong>
-        <small className="fill">…{target.address.slice(-6)}</small>
+        <small className="fill">{target.hint || t('notify.configured')}</small>
         <button className="button compact" disabled={disabled} onClick={() => test(target)}><Send size={15} />{t('notify.test')}</button>
         <IconButton icon={Pencil} label={t('common.edit')} disabled={disabled} onClick={() => setDraft(target)} />
         <IconButton icon={Trash2} label={t('common.delete')} disabled={disabled}
           onClick={() => options && save({ ...options, targets: targets.filter(item => item.id !== target.id) })} />
       </div>)}
+      {toggle('special.find')}
+      {toggle('patrol.report')}
+      {toggle('patrol.empty', !on('patrol.report'))}
     </section>
     {draft && <Dialog title={t(targets.some(item => item.id === draft.id) ? 'notify.edit' : 'notify.add')} busy={busy}
       close={() => setDraft(undefined)} footer={<>
@@ -72,17 +71,18 @@ export default function NotificationSettings() {
         <button className="button primary" disabled={busy || !draft.address.trim()} onClick={commit}>{t('notify.save')}</button>
       </>}>
       <div className="stack">
+        {targets.some(item => item.id === draft.id) && <small>{t('notify.replace')}</small>}
         <Field label={t('notify.kind')}>
-          <select value={draft.kind} disabled={busy} onChange={e => setDraft({ ...draft, kind: e.target.value as NotifyKind })}>
+          <select value={draft.kind} disabled={busy} onChange={e => setDraft({ id: draft.id, kind: e.target.value as NotifyKind, address: '', secret: '' })}>
             {kinds.map(kind => <option key={kind} value={kind}>{t('notify.kind.' + kind)}</option>)}
           </select>
         </Field>
         <Field label={t(draft.kind === 'serverChan' ? 'notify.key' : 'notify.address')} help={t('notify.kindHelp.' + draft.kind)}>
-          <input value={draft.address} disabled={busy} spellCheck={false} autoComplete="off"
+          <input type="password" value={draft.address} disabled={busy} spellCheck={false} autoComplete="off"
             onChange={e => setDraft({ ...draft, address: e.target.value })} />
         </Field>
         {draft.kind === 'feishu' && <Field label={t('notify.secret')} help={t('notify.secretHelp')}>
-          <input value={draft.secret} disabled={busy} spellCheck={false} autoComplete="off"
+          <input type="password" value={draft.secret} disabled={busy} spellCheck={false} autoComplete="off"
             onChange={e => setDraft({ ...draft, secret: e.target.value })} />
         </Field>}
       </div>

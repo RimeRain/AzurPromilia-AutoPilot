@@ -10,22 +10,21 @@ internal static class ExternalClient
 
     internal static async Task<int> RunAsync(string[] args)
     {
-        ExternalCommand? command = null;
+        string? outputPath = null;
         ExternalResult result;
         try
         {
-            command = ExternalCommand.Parse(args)!;
-            if (command.Result != null) command = command with { Result = Path.GetFullPath(command.Result) };
+            var command = ExternalCommand.Parse(args)!;
+            if (command.Result != null) outputPath = Path.GetFullPath(command.Result);
             if (command.Data != null) command = command with { Data = Path.GetFullPath(command.Data) };
-            // A result left by an earlier run must not pass for this one.
-            if (File.Exists(command.Result)) File.Delete(command.Result);
-            result = await SendAsync(command);
+            result = await SendAsync(command with { Result = null });
         }
         catch (Exception error)
         {
             result = ExternalResult.Refused(error switch
             {
                 DataError problem => problem.Key,
+                ArgumentException or NotSupportedException => "cli.arguments",
                 UnauthorizedAccessException => "storage.access",
                 IOException => "storage.io",
                 _ => "cli.unavailable"
@@ -38,11 +37,11 @@ internal static class ExternalClient
             await output.WriteAsync(CallerConsole.Encoding().GetBytes(JsonSerializer.Serialize(result, JsonFile.Options)));
         }
         catch (IOException) { /* The caller closed its end. */ }
-        try { if (command?.Result != null) JsonFile.Save(command.Result, result); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        try { if (outputPath != null) JsonFile.Save(outputPath, result); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            // The run itself has ended. Its exit code stays true unless it would report a success nobody can read.
-            if (result.ExitCode == 0) return 5;
+            // The previous file may still be present. Callers must disregard it on output failure.
+            return 5;
         }
         return result.ExitCode;
     }

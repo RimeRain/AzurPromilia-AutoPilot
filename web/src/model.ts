@@ -550,14 +550,23 @@ export interface CodexState {
 }
 
 export type NotifyKind = 'discord' | 'weCom' | 'feishu' | 'serverChan' | 'webhook'
-export type NotifyTarget = { id: string; kind: NotifyKind; address: string; secret: string }
+export type NotifyTarget = { id: string; kind: NotifyKind; address: string; secret: string; hint?: string }
 export type NotifyOptions = { targets: NotifyTarget[]; events: string[] }
 export type AlertSound = { enabled: boolean; count: number; name?: string }
+export type FarmNotificationState = {
+  enabled: boolean; webhook: boolean; host?: string; signed: boolean; endpoint?: string
+  state: 'none' | 'waiting' | 'claimed' | 'bound'; code?: string; expires: number
+  nick?: string; user?: string; group?: string; challenge?: string; receiving?: boolean
+}
 
 export interface Commands {
   notifySettings: [void, NotifyOptions]
   setNotify: [NotifyOptions, NotifyOptions]
   testNotify: [NotifyTarget, NotifyOptions]
+  farmNotifications: [{
+    op: 'read' | 'toggle' | 'relay' | 'webhook' | 'start' | 'status' | 'confirm' | 'unbind' | 'save' | 'clear' | 'endpoint'
+    enabled?: boolean; challenge?: string; url?: string; secret?: string
+  }, FarmNotificationState]
   alertSound: [void, AlertSound]
   chooseAlertSound: [void, AlertSound]
   setAlertSound: [{ enabled?: boolean; count?: number; reset?: boolean }, AlertSound]
