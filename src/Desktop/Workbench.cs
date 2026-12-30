@@ -345,7 +345,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             SeedPartial = _homeSchedule.Index.SeedPurchaseDay == GameDay.Today,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus, UidOverlayFailed,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = collected.Count } : null,
-            state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
+            state.SnapshotSequence, state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = reuse ? null : points, FarmRecording = _farmTape?.Stats,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "home" or "daily-chests" or "explore" or "worldLevel" or FarmRecorder.Plugin ? _text(state.RouteName) : state.RouteName),

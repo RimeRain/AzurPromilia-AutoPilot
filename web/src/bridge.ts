@@ -1,7 +1,7 @@
 import { extendTrack } from './map/track'
 import { recordEnd } from './workflowMemory'
 import { useSyncExternalStore } from 'react'
-import type { Commands, Snapshot, TrackPoint } from './model'
+import { acceptsSnapshot, type Commands, type Snapshot, type TrackPoint } from './model'
 
 type Transport = {
   postMessage: (data: unknown) => void
@@ -33,7 +33,7 @@ function subscribe(listener: () => void) {
 
 // 页面切换只改变订阅者。画面缩略图在后端省略时沿用本轮上一次推送。
 export function receive(snapshot: Snapshot) {
-  if (!snapshot || (last && snapshot.runId > 0 && snapshot.runId < last.runId)) return
+  if (!snapshot || !acceptsSnapshot(last, snapshot)) return
   if (snapshot.runId > 0 && snapshot.measuredCount) {
     const prior = last?.runId === snapshot.runId ? last : undefined
     if (prior && snapshot.measuredCount < prior.measuredCount) return
@@ -180,7 +180,11 @@ export function request<K extends keyof Commands>(
   const body = args[0] ?? {}
   const readOnly = timedReads.has(command) || (command === 'workshop' && 'refresh' in body && body.refresh === false)
   return new Promise((resolve, reject) => {
-    const timeout = readOnly ? setTimeout(() => {
+    // 急停只发一次。回执超时后忽略迟到的回包，由只读查询返回实际状态。
+    const timeout = command === 'stop' ? setTimeout(() => {
+      if (!pending.delete(id)) return
+      request('ping').then(snapshot => resolve(snapshot as Commands[K][1]), reject)
+    }, 5_000) : readOnly ? setTimeout(() => {
       pending.delete(id)
       reject(new Error('shell.timeout'))
     }, 180_000) : undefined

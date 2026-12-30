@@ -45,6 +45,9 @@ public sealed record RunView(
     long StartId, long PageAfterMs)
 {
     public long ViewedMs { get; } = Environment.TickCount64;
+    // Sample under the engine lock. A visit can restore an older RunId;
+    // command replies and periodic snapshots can arrive out of order.
+    public long SnapshotSequence { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
     public string MapId { get; init; } = "";
     public string ActivityStatus { get; init; } = Live.Status;
     public string? GameLocale { get; init; }

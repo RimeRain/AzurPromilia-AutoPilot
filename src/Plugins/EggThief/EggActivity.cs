@@ -15,7 +15,7 @@ public sealed partial class EggActivity : IActivity
         job.Targets.All(t => !string.IsNullOrWhiteSpace(t) && t.Length <= 100) &&
         job.Targets.Distinct().Count() == job.Targets.Length);
 
-    private enum Stage { Depart, Travel, Center, Hover, Land, Ground, Reward, ExitMine }
+    private enum Stage { Depart, BetweenTargets, Travel, Center, Hover, Land, Ground, Reward, ExitMine }
     private const int MaxInteractions = 8, MaxScrolls = 5, MaxBlind = 4, BlindIntervalMs = 2400;
     private readonly GameSession _game;
     private readonly AtlasInfo _atlas;
@@ -33,7 +33,7 @@ public sealed partial class EggActivity : IActivity
     private int _discontinuity, _turns, _scrolls, _hoverPulseMs;
     private bool _groundChecked, _walkIn, _facingTapped, _pendingBlindStep;
     private int _pickupFallbacks, _blindAttempts, _lastBlindStep, _lastBlindTurns;
-    public bool RouteBoundary => _stage == Stage.Depart && _index > 0;
+    public bool RouteBoundary => _stage == Stage.BetweenTargets;
     private Stage _stage;
     private IRouteTravel? _travel;
     private EggLeg _leg = null!;
@@ -75,7 +75,8 @@ public sealed partial class EggActivity : IActivity
         _dismiss = null;
         _walking.Reset();
         _lastFrame = -1;
-        _until = releasedAt + 240;
+        // A pause or home visit can outlast the entire world confirmation window.
+        _until = Math.Max(releasedAt, Environment.TickCount64) + 240;
     }
 
     private void Begin(RunContext run)
@@ -151,7 +152,14 @@ public sealed partial class EggActivity : IActivity
         _until = run.NowMs + (success ? 900 : 350);
         run.Update(run.Live with { Status = success ? "egg.advance" : result.Reason, GoalIndex = _index,
             Target = null, ActiveLine = null, Prediction = null });
-        return !_closing && _index >= Count ? Finish(run) : StepResult.Continue;
+        return _closing ? StepResult.Continue : BetweenTargets(run);
+    }
+
+    private StepResult BetweenTargets(RunContext run)
+    {
+        if (_index >= Count) return Finish(run);
+        _stage = Stage.BetweenTargets;
+        return StepResult.Continue;
     }
 
     private StepResult Retry(RunContext run, string reason)
@@ -170,6 +178,8 @@ public sealed partial class EggActivity : IActivity
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
     {
+        // The scheduler checks RouteBoundary once before this step, even during the departure delay.
+        if (_stage == Stage.BetweenTargets) _stage = Stage.Depart;
         if (_closing || _stage == Stage.ExitMine)
         {
             // Keep generic recovery out of the card or facility fade-out.
@@ -199,6 +209,7 @@ public sealed partial class EggActivity : IActivity
             }
             _closing = false;
             run.Stage("egg.worldReady");
+            return BetweenTargets(run);
         }
         if (_index >= Count) return Finish(run);
         // A confirmed pickup survives a pause and can no longer time out into another interaction.

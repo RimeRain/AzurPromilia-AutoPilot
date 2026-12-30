@@ -259,6 +259,7 @@ export type OverlayOptions = {
 }
 export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
+  snapshotSequence?: number
   farmRecording?: { samples: number; stations: number; flights: number; confirmed: number; relocks: number; missed: number } | null
   cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
   displaySize?: import('./gameDisplay').GameDisplaySize | null
@@ -354,6 +355,16 @@ export type Snapshot = {
   logFocus?: LogLine
   preview?: string | null
 }
+// 子任务结束会回到较小的父任务 runId。仅旧版后端缺少生成序号时沿用原判断。
+type SnapshotOrder = Pick<Snapshot, 'snapshotSequence' | 'runId'>
+export function acceptsSnapshot(last: SnapshotOrder | undefined, next: SnapshotOrder) {
+  const sequence = next.snapshotSequence
+  if (sequence === undefined)
+    return last?.snapshotSequence === undefined && (!last || next.runId === 0 || next.runId >= last.runId)
+  return Number.isSafeInteger(sequence) && sequence >= 0 &&
+    (last?.snapshotSequence === undefined || sequence > last.snapshotSequence)
+}
+
 export type Cycles = Record<string, 'reward.received' | 'reward.none'>
 export type Home = {
   sessionChild?: boolean
