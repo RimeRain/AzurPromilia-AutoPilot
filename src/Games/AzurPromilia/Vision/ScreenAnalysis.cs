@@ -27,7 +27,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
 
     public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, TeleportRead detail,
         bool probeRevive, bool pendingCard = false, RevivalProbe? revival = null, bool stationaryProbe = false,
-        bool farm = false)
+        bool farm = false, bool readEgg = true)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
         bool worldLevel = target == "ap.worldLevel";
@@ -231,6 +231,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
 
         if (mini is null && isHomeTarget)
             await HomeControls(token).ConfigureAwait(false);
+        if (target == "ap.hatch" && readEgg && hits.ContainsKey("incubate")) await EggDetails(token).ConfigureAwait(false);
         if (target == "ap.hatch" && (pendingCard || hits.ContainsKey("danger")))
             await CheckHatchCard(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();

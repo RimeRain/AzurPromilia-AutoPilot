@@ -300,6 +300,7 @@ internal static partial class Program
         Check(HomeSchedule.Duration("1hr30min", units) == 5400, "read selected egg duration");
         Check(HomeSchedule.Duration("1hr60min", units) == 0, "reject invalid minute value");
         Check(HomeSchedule.MeasurementOrder(4, [], [1, 2, 3]).SequenceEqual([-1, 1, 2, 3]), "retain queued eggs without active badge");
+        CheckEggSelection();
         Check(HomeSchedule.MeasurementOrder(4, [0], [1, 3]).SequenceEqual([0, 1, -1, 3]), "missing badge keeps its own slot");
         Check(HomeSchedule.MeasurementOrder(3, [2], [4, 5]).SequenceEqual([2, 4, 5]), "read active detail and sorted queue");
         Check(HomeSchedule.MeasurementOrder(2, [0], [1, 2]).SequenceEqual([0, -1]), "skip ambiguous waiting list");

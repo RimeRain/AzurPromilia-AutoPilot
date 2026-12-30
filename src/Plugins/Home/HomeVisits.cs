@@ -99,7 +99,8 @@ public sealed partial class HomeTask
 
     private StepResult RecheckNest(RunContext run)
     {
-        _egg = 0;
+        if (++_nestRechecks > 4) return Finish(run, "home.partial");
+        ResetEggList();
         Next(Phase.Inspect, run);
         return StepResult.Continue;
     }
@@ -124,8 +125,8 @@ public sealed partial class HomeTask
         if (_slot < 0)
         {
             int clock = Seconds(scene, "clock0.");
-            var active = Enumerable.Range(0, 25).Where(i => Has("activeEgg" + i)).ToArray();
-            var waiting = Enumerable.Range(0, 25).Where(i => Has("waitingEgg" + i)).ToArray();
+            var active = Has("eggTop") ? Enumerable.Range(0, 25).Where(i => Has("activeEgg" + i)).ToArray() : [];
+            var waiting = Has("eggTop") ? Enumerable.Range(0, 25).Where(i => Has("waitingEgg" + i)).ToArray() : [];
             if ((clock == 0 || waiting.Length != _times.Length - 1) && run.NowMs < _retryUntil)
                 return StepResult.Continue;
             _measured = DateTimeOffset.UtcNow;
@@ -170,7 +171,7 @@ public sealed partial class HomeTask
         _measuredPlans[_number] = plan;
         run.Stage(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
             $"NO.{_number} / [{string.Join(", ", _times)}] s / {plan.Visit.ToLocalTime():MM-dd HH:mm}");
-        return Finish(run, _idle > 0 ? "home.partial" : null);
+        return Finish(run, _idle > 0 && !_eggsExhausted ? "home.partial" : null);
     }
 
     private void PublishPlans()
