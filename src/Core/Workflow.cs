@@ -186,7 +186,7 @@ public sealed partial class Engine
     private FlowProgress? _stoppedFlow;
 
     private async Task ExecuteWorkflow(Workflow workflow, Job[] jobs, Func<Job, IActivity> create, Action? shutdown,
-        FlowProgress progress, CancellationToken token)
+        FlowProgress progress, Action finished, CancellationToken token)
     {
         void Publish(FlowProgress next)
         {
@@ -310,6 +310,7 @@ public sealed partial class Engine
         if (power)
         {
             if (shutdown == null) throw new DataError("wf.cancelledPower");
+            finished();
             await Wait("task.shutdown", workflow.Shutdown);
         }
         while (true)

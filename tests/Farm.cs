@@ -334,12 +334,7 @@ internal static partial class Program
             !FarmGuard.LaunchFix(1501, 1000, 1000) && !FarmGuard.LaunchFix(1000, 1001, 1000),
             "launch requires a recent position from this mount attempt, never the previous leg");
         var settle = new LandingSettle();
-        Check(FarmGuard.RetryLaunch(1, 4600, 4550, 1000, true) &&
-            !FarmGuard.RetryLaunch(2, 4600, 4550, 1000, true) &&
-            !FarmGuard.RetryLaunch(1, 4600, 4550, 1000, false) &&
-            !FarmGuard.RetryLaunch(1, 4600, 4499, 1000, true) &&
-            !FarmGuard.RetryLaunch(1, 5200, 4600, 1000, true) &&
-            !FarmGuard.RetryLaunch(1, 5700, 5650, 1000, true), "one launch retry only on recent ground evidence");
+        CheckLaunchWindow();
         LandingDecision At(long ms, bool mounted = true, bool visible = true) =>
             settle.Observe(ms, ms, visible, mounted);
         Check(At(0) == LandingDecision.Dismount && At(770) == LandingDecision.Wait &&

@@ -41,6 +41,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly RunJournal _journal;
     private readonly Task _recordCleanup;
     private readonly FarmShots _shots;
+    private readonly FarmNotifications _notifications;
     private readonly List<(WorldPoint At, string MapId, long Until)> _cleared = [];
     private readonly Dictionary<string, (WorldPoint At, string MapId, FarmStation Area)> _bossPins = [];
 
@@ -197,6 +198,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _cloud = CreateCloud(_settings);
         ConfigureLocalDevice();
         _log.OnAdded = OnLogAdded;
+        _notifications = new(_root, _log);
         _log.OnAdded += ObserveSpecialAlert;
         StartQuickCaptureWriter();
         _chestViewWriter = Task.Run(WriteChestViewsAsync);
@@ -631,7 +633,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                     () => _device.Status, startClient, true,
                     calibration: calibration, speed: cache.Speed, sprint: sprint, fight: true, navigation: navigation,
                     farmSettings: job.FarmSettings)
-                    { CloudDelay = NewCloudDelay(), OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
+                    { CloudDelay = NewCloudDelay(), OnFarmFind = ReportFarmFind,
+                        OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
                     _journal, _shots, byMap[map].Atlas,
                     (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),
                     cooldowns, (at, until) => SpotCleared(at, map, until));
@@ -647,6 +650,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 calibration: calibration, speed: cache.Speed, sprint: sprint,
                 fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests && !egg,
                 navigation: navigation) { CloudDelay = patrol || dailyChests || egg ? NewCloudDelay() : null,
+                    OnFarmFind = job.Plugin == Farm.Spec.Id ? ReportFarmFind : null,
                     OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, target.Atlas) };
             try
             {
@@ -722,7 +726,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (workflow?.Shutdown > 0) _homeAlarm.Cancel();
             generation = _homeAlarm.NewRun();
             _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
-                workflow?.Shutdown > 0 ? null : DueVisits);
+                workflow?.Shutdown > 0 ? null : DueVisits, ReportPatrol);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }

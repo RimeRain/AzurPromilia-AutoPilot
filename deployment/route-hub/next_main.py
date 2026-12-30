@@ -4,6 +4,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.main import app
+from app import notify_gateway
 from app.next_hub import init_next_hub, router
 
 init_next_hub()
@@ -12,6 +13,8 @@ init_next_hub()
 @app.middleware("http")
 async def next_boundary(request: Request, call_next):
     path = request.url.path
+    if path.startswith(notify_gateway.PREFIX):
+        return await notify_gateway.notify(request)
     if path.startswith("/api/next/") and request.method not in ("GET","HEAD"):
         if request.headers.get("x-apap-next") != "1":
             return JSONResponse({"detail":"请通过创意工坊操作"},403)

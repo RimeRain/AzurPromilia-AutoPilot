@@ -24,6 +24,7 @@
     <Compile Include="../src/Games/AzurPromilia/Farm/LandingScan.cs" Link="LandingScan.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Stuck.cs" Link="Base/Stuck.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Recovery.cs" Link="Base/Recovery.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Base/LaunchWindow.cs" Link="Base/LaunchWindow.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Confirm.cs" Link="Base/Confirm.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/TakeoffTiming.Durations.cs" Link="Base/TakeoffTiming.Durations.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/BossOutcome.cs" Link="BossOutcome.cs" />
@@ -52,6 +53,7 @@
     <Compile Include="../src/Games/AzurPromilia/HomeSchedule.cs" Link="HomeSchedule.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeHarvest.cs" Link="HomeHarvest.cs"/>
     <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/NearTeleport.cs" Link="NearTeleport.cs"/>
     <Compile Include="../src/Games/AzurPromilia/SiteCoverage.cs" Link="SiteCoverage.cs"/>
     <Compile Include="../src/Games/AzurPromilia/DiscoveryIndex.cs" Link="DiscoveryIndex.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ExplorationArchive.cs" Link="ExplorationArchive.cs"/>

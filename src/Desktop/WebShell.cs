@@ -398,6 +398,7 @@ internal sealed partial class Shell
                 _coverageAck = ack.GetInt64();
                 return;
             }
+            if (ReceiveExternal(message)) return;
             if (message.TryGetProperty("controlReady", out _))
             {
                 SendEpoch();

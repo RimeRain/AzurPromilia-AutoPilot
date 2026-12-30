@@ -15,6 +15,8 @@ internal sealed class Diagnostics(RecentLog log, Func<long, DateTimeOffset?, boo
     {
         "storage.exportConflict" => ("error", "hint.exportConflict"),
         "storage.settings" => ("warning", "hint.settings"),
+        "notify.network" or "notify.challenge" or "notify.failed" or "notify.mailConnection" => ("warning", "hint.network"),
+        "notify.storage" or "notify.revoked" or "notify.mailAuth" or "notify.mailTls" or "notify.mailRejected" => ("warning", "hint.settings"),
         "device.captureInitFailed" or "device.captureTimeout" or "device.captureError" or "device.captureStalled"
             or "device.captureBlack" or "device.captureStale" or "device.captureSwitch" => ("warning", "hint.capture"),
         "device.missing" or "device.minimized" or "device.noFrame" or "device.black" => ("warning", "hint.capture"),

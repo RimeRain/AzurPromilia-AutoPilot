@@ -274,7 +274,7 @@ public sealed partial class Engine : IAsyncDisposable
 
     // Build and release activities off the UI thread. The next queue cannot overtake a retiring decision.
     public void Start(Job[] jobs, Func<Job, IActivity> create, Workflow? workflow = null, Action? shutdown = null,
-        string? gameLocale = null, Func<Job[]>? dueVisits = null)
+        string? gameLocale = null, Func<Job[]>? dueVisits = null, Action<long, long, bool>? ended = null)
     {
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         FlowProgress? progress = workflow == null ? null :
@@ -308,10 +308,20 @@ public sealed partial class Engine : IAsyncDisposable
             _worker = Task.Run(async () =>
             {
                 await previous.ConfigureAwait(false);
+                // Runs created from here on belong to this start.
+                long before = Interlocked.Read(ref _id);
+                bool early = true;
+                void Finish()
+                {
+                    // The shutdown countdown already counts as finished, so report only once.
+                    Interlocked.Exchange(ref ended, null)?.Invoke(before, Interlocked.Read(ref _id), early);
+                }
+                void Finished() { early = false; Finish(); }
                 try
                 {
                     if (workflow == null) await ExecuteQueue(queue, life.Token, create);
-                    else await ExecuteWorkflow(workflow, queue, create, shutdown, progress!, life.Token);
+                    else await ExecuteWorkflow(workflow, queue, create, shutdown, progress!, Finished, life.Token);
+                    early = false;
                 }
                 catch (OperationCanceledException) when (life.IsCancellationRequested) { }
                 catch (Exception ex)
@@ -336,6 +346,7 @@ public sealed partial class Engine : IAsyncDisposable
                             _pulse = null;
                         }
                     }
+                    Finish();
                     life.Dispose();
                 }
             });

@@ -76,6 +76,7 @@ internal static class StorageFiles
                 foreach (var (file, name) in DataFiles(root, skipped.Add, cancel))
                 {
                     string path = name.ToLowerInvariant();
+                    if (NotificationStore.Private(file.Name)) continue;
                     if (path == ".workbench.lock" || JournalFile(path) || BaseMap(path, file.Extension.ToLowerInvariant())) continue;
                     if (file.Length == 0 && path.StartsWith("webview2/", StringComparison.Ordinal) &&
                         path.EndsWith("/lock", StringComparison.Ordinal)) continue;

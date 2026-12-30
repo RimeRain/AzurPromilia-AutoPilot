@@ -259,6 +259,20 @@ export function flatten(rows: Row[], enabledOnly = false): Row[] {
   return rows.flatMap(r => enabledOnly && !r.enabled ? [] :
     [r, ...flatten(r.body, enabledOnly), ...flatten(r.alternate ?? [], enabledOnly)])
 }
+/** A saved plan by its ID or its exact name. Names may repeat, so never pick one of several. */
+export function findPlan(plans: Plan[], key: string) {
+  const named = plans.filter(p => p.name.trim() === key)
+  const plan = plans.find(p => p.id === key) ?? named[0]
+  if (!plan) throw new Error('cli.notFound')
+  if (plan.id !== key && named.length > 1) throw new Error('cli.duplicate')
+  return plan
+}
+/** What would leave a run waiting for somebody at the screen. */
+export function attendedIssue(plan: Plan) {
+  const rows = flatten(plan.rows.filter(runnable), true)
+  return rows.some(r => r.kind === 'shutdown') ? 'cli.shutdown' :
+    rows.some(r => r.kind === 'patrol' && r.confirm) ? 'cli.confirm' : ''
+}
 export function copyRows(rows: Row[]) {
   const ids = new Map(flatten(rows).map(r => [r.id, crypto.randomUUID()]))
   const remap = (rule: Rule) => ({ ...rule, source: ids.get(rule.source) ?? rule.source })
