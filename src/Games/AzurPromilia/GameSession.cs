@@ -441,7 +441,7 @@ public sealed partial class GameSession : IDisposable
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
         bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false,
-        bool stationaryProbe = false, bool insideProduction = false, WorldPoint? approachingBoss = null)
+        bool stationaryProbe = false, bool insideProduction = false, WorldPoint? approachingBoss = null, bool readEgg = false)
     {
         CombatViewMissing = false;
         BlockedReason = null;
@@ -496,7 +496,7 @@ public sealed partial class GameSession : IDisposable
         string? target = worldLevel ? "ap.worldLevel" : homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
             readingPin ? TeleportRead.Marker : position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
-            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight, stationaryProbe: stationaryProbe).ConfigureAwait(false);
+            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight, stationaryProbe: stationaryProbe, readEgg: readEgg).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
         bool inTransit = position?.InTransit == true;

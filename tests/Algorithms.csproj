@@ -45,6 +45,7 @@
     <Compile Include="../src/Games/AzurPromilia/OcrReadiness.cs" Link="OcrReadiness.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MillView.cs" Link="MillView.cs"/>
     <Compile Include="../src/Plugins/Home/HomeBuildings.cs" Link="HomeBuildings.cs"/>
+    <Compile Include="../src/Plugins/Home/EggSelection.cs" Link="EggSelection.cs"/>
     <Compile Include="../src/Plugins/Home/SmeltPlan.cs" Link="SmeltPlan.cs"/>
     <Compile Include="../src/Plugins/Home/MillOrder.cs" Link="MillOrder.cs"/>
     <Compile Include="../src/Plugins/Home/SeedSelection.cs" Link="SeedSelection.cs"/>
@@ -65,6 +66,7 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/HatchCard.cs" Link="HatchCard.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/InteractionRows.cs" Link="InteractionRows.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/Scene.cs" Link="Scene.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/EggPage.cs" Link="EggPage.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/OverlayRegion.cs" Link="OverlayRegion.cs"/>
     <Compile Include="../src/Plugins/WorldLevel/LevelReading.cs" Link="LevelReading.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MapCatalog.cs" Link="MapCatalog.cs"/>
