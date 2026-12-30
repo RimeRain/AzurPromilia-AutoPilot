@@ -130,7 +130,8 @@ public sealed record ChestCheckpointSpec(
     bool ForceApproach = false,
     ChestExitPolicy ExitPolicy = ChestExitPolicy.InPlaceTakeoff,
     bool IsReviewFlagged = false,
-    string ReviewReason = "")
+    string ReviewReason = "",
+    bool? AllowWalkDismount = null)
 {
     public void Validate()
     {
