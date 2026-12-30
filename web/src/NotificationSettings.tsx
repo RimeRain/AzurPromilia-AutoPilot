@@ -1,13 +1,65 @@
 import { useEffect, useState } from 'react'
 import { BellRing, Pencil, Plus, Send, Trash2 } from 'lucide-react'
 import { desktop, request } from './bridge'
-import type { NotifyKind, NotifyOptions, NotifyTarget } from './model'
+import type { NotifyKind, NotifyMail, NotifyOptions, NotifyTarget } from './model'
 import FarmNotificationSettings from './FarmNotificationSettings'
 import SpecialAlertSettings from './SpecialAlertSettings'
 import { t } from './text'
 import { Blank, Caption, Dialog, Field, IconButton, notify, report, Switch, useAction } from './ui'
 
-const kinds: NotifyKind[] = ['discord', 'weCom', 'feishu', 'serverChan', 'webhook']
+const kinds: NotifyKind[] = ['email', 'discord', 'weCom', 'feishu', 'serverChan', 'webhook']
+
+const emptyMail: NotifyMail = { from: '', host: '', port: 465, startTls: false }
+
+function mailHost(from: string) {
+  const domain = from.trim().toLowerCase().split('@')[1]
+  if (domain === 'foxmail.com') return 'smtp.qq.com'
+  return ['qq.com', '163.com', '126.com', 'gmail.com'].includes(domain) ? 'smtp.' + domain : ''
+}
+
+function EmailFields({ draft, busy, update }: {
+  draft: NotifyTarget; busy: boolean; update: (target: NotifyTarget) => void
+}) {
+  const mail = draft.mail ?? emptyMail
+  const change = (next: Partial<NotifyMail>) => update({ ...draft, mail: { ...mail, ...next } })
+  return <>
+    <Field label={t('notify.mailFrom')} help={t('notify.mailFromHelp')}>
+      <input type="email" autoComplete="off" spellCheck={false} disabled={busy} maxLength={254}
+        value={mail.from} onChange={e => {
+          const from = e.target.value
+          change({ from, host: !mail.host || mail.host === mailHost(mail.from) ? mailHost(from) : mail.host })
+        }} />
+    </Field>
+    <Field label={t('notify.mailSecret')} help={t('notify.mailSecretHelp')}>
+      <input type="password" autoComplete="new-password" disabled={busy} value={draft.secret} maxLength={256}
+        onChange={e => update({ ...draft, secret: e.target.value })} />
+    </Field>
+    <Field label={t('notify.mailTo')}>
+      <input type="email" placeholder={t('notify.mailSelf')} autoComplete="off" spellCheck={false} disabled={busy}
+        value={draft.address} maxLength={254} onChange={e => update({ ...draft, address: e.target.value })} />
+    </Field>
+    <div className="notify-mail-server">
+      <Field label={t('notify.mailHost')}>
+        <input value={mail.host} disabled={busy} spellCheck={false} autoComplete="off" maxLength={253}
+          placeholder={t('notify.mailHostExample')} onChange={e => change({ host: e.target.value })} />
+      </Field>
+      <Field label={t('notify.mailSecurity')}>
+        <select value={mail.startTls ? 'start' : 'tls'} disabled={busy}
+          onChange={e => {
+            const startTls = e.target.value === 'start'
+            change({ startTls, port: [465, 587].includes(mail.port) ? (startTls ? 587 : 465) : mail.port })
+          }}>
+          <option value="tls">{t('notify.mailTlsMode')}</option>
+          <option value="start">{t('notify.mailStartTls')}</option>
+        </select>
+      </Field>
+      <Field label={t('notify.mailPort')}>
+        <input type="number" min={1} max={65535} step={1} disabled={busy} value={mail.port || ''}
+          onChange={e => change({ port: Number(e.target.value) })} />
+      </Field>
+    </div>
+  </>
+}
 
 export default function NotificationSettings() {
   const [options, setOptions] = useState<NotifyOptions>()
@@ -31,6 +83,10 @@ export default function NotificationSettings() {
   if (!desktop) return <div className="panel fill"><Blank icon={BellRing} title={t('shell.desktopOnly')} text={t('shell.offline')} /></div>
   const targets = options?.targets ?? []
   const disabled = busy || !options
+  const mail = draft?.mail
+  const incomplete = draft?.kind === 'email'
+    ? !mail?.from.trim() || !mail.host.trim() || !draft.secret.trim() || !Number.isInteger(mail.port) || mail.port < 1 || mail.port > 65535
+    : !draft?.address.trim()
   const commit = () => {
     if (!options || !draft) return
     const known = targets.some(item => item.id === draft.id)
@@ -48,7 +104,7 @@ export default function NotificationSettings() {
     <FarmNotificationSettings />
     <section className="panel panel-section stack">
       <Caption side={<button className="button compact" disabled={disabled || targets.length >= 10}
-        onClick={() => setDraft({ id: crypto.randomUUID(), kind: 'discord', address: '', secret: '' })}>
+        onClick={() => setDraft({ id: crypto.randomUUID(), kind: 'email', address: '', secret: '', mail: emptyMail })}>
         <Plus size={15} />{t('notify.add')}
       </button>}>{t('notify.targets')}</Caption>
       <p>{t('notify.help')}</p>
@@ -67,20 +123,21 @@ export default function NotificationSettings() {
     </section>
     {draft && <Dialog title={t(targets.some(item => item.id === draft.id) ? 'notify.edit' : 'notify.add')} busy={busy}
       close={() => setDraft(undefined)} footer={<>
-        <button className="button" disabled={busy || !draft.address.trim()} onClick={() => test(draft)}><Send size={15} />{t('notify.test')}</button>
-        <button className="button primary" disabled={busy || !draft.address.trim()} onClick={commit}>{t('notify.save')}</button>
+        <button className="button" disabled={busy || incomplete} onClick={() => test(draft)}><Send size={15} />{t('notify.test')}</button>
+        <button className="button primary" disabled={busy || incomplete} onClick={commit}>{t('notify.save')}</button>
       </>}>
       <div className="stack">
-        {targets.some(item => item.id === draft.id) && <small>{t('notify.replace')}</small>}
+        {targets.some(item => item.id === draft.id) && <small>{t(draft.kind === 'email' ? 'notify.mailReplace' : 'notify.replace')}</small>}
         <Field label={t('notify.kind')}>
           <select value={draft.kind} disabled={busy} onChange={e => setDraft({ id: draft.id, kind: e.target.value as NotifyKind, address: '', secret: '' })}>
             {kinds.map(kind => <option key={kind} value={kind}>{t('notify.kind.' + kind)}</option>)}
           </select>
         </Field>
+        {draft.kind === 'email' ? <EmailFields draft={draft} busy={busy} update={setDraft} /> :
         <Field label={t(draft.kind === 'serverChan' ? 'notify.key' : 'notify.address')} help={t('notify.kindHelp.' + draft.kind)}>
           <input type="password" value={draft.address} disabled={busy} spellCheck={false} autoComplete="off"
             onChange={e => setDraft({ ...draft, address: e.target.value })} />
-        </Field>
+        </Field>}
         {draft.kind === 'feishu' && <Field label={t('notify.secret')} help={t('notify.secretHelp')}>
           <input type="password" value={draft.secret} disabled={busy} spellCheck={false} autoComplete="off"
             onChange={e => setDraft({ ...draft, secret: e.target.value })} />

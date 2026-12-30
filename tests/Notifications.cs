@@ -77,6 +77,30 @@ internal static partial class Program
         Check(Bad(new("1", "discord", "http://discord.com/x")) && Bad(new("1", "serverChan", "https://a/b")) && Bad(new("1", "mail", "https://a")) &&
             Bad(new("1", "webhook", "file:///c:/x")) && !Bad(new("1", "webhook", " http://127.0.0.1:8080/x ")), "reject unusable addresses");
 
+        var sender = new NotifyMail("user@example.org", "smtp.example.org", 465, false);
+        var email = new NotifyTarget("mail", "email", "", "app-code", sender);
+        var self = email.Checked();
+        Check(self.Address == sender.From && self.Mail == sender && self.Secret == "app-code",
+            "an empty recipient sends to the authenticated address");
+        var other = (email with { Address = "  receiver@example.org  ", Mail = sender with { Port = 587, StartTls = true } }).Checked();
+        Check(other.Address == "receiver@example.org" && other.Mail is { Port: 587, StartTls: true },
+            "an explicit mailbox and mandatory TLS upgrade are preserved");
+        var stored = new NotifyOptions([other], ["special.find"]);
+        Check(new NotifyTarget("mail", "email", "").Resolve(stored) == other,
+            "testing or toggling saved mail never requires a credential round trip");
+        Check(Bad(email with { Mail = null }) && Bad(email with { Secret = " " }) &&
+            Bad(email with { Mail = sender with { Host = "smtp://example.org" } }) &&
+            Bad(email with { Mail = sender with { Port = 0 } }) && Bad(email with { Mail = sender with { Port = 65536 } }),
+            "mail requires a host, port and app password");
+        Check(Bad(email with { Address = "a@example.org, b@example.org" }) &&
+            Bad(email with { Address = "a@example.org\r\nBcc:b@example.org" }) &&
+            Bad(email with { Mail = sender with { From = "no-mailbox" } }),
+            "mail only accepts a single sender and recipient");
+        bool missingSecret = false;
+        try { (email with { Secret = "", Mail = sender with { Host = "new.example.org" } }).Resolve(stored); }
+        catch (DataError) { missingSecret = true; }
+        Check(missingSecret && Bad(discord with { Mail = sender }), "saved authorization cannot move to another server");
+
         (string, WorldPoint)[] nodes = [("a", new(100, 100)), ("b", new(500, 500))];
         Check(NearTeleport.Find(nodes, new(100, 40), 2) is { Label: "a", Compass: 0, Meters: 30 } &&
             NearTeleport.Find(nodes, new(130, 130), 1) is { Compass: 3 } && NearTeleport.Find(nodes, new(400, 500), 1) is { Label: "b", Compass: 6 } &&

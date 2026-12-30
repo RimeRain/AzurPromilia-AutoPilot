@@ -78,24 +78,26 @@ export default function FarmNotificationSettings() {
   const bound = state?.state === 'bound'
   const configured = state?.state !== 'none' || state?.host
   return <section className="panel panel-section stack farm-notify">
-    <Switch label={t('farmNotify.title')} help={t('farmNotify.help')} checked={!!state?.enabled}
+    <Switch label={t(state?.webhook ? 'farmNotify.legacy' : 'farmNotify.title')} help={t('farmNotify.help')} checked={!!state?.enabled}
       disabled={busy || !state} onChange={enabled => edit({ op: 'toggle', enabled })} />
     {!open && state && configured && <div className="notify-row">
       <button className="link" onClick={() => setManage(true)}>{t('farmNotify.manage')}</button>
     </div>}
     {state && open && <>
       <div className="notify-row">
-        <Segments label={t('farmNotify.channel')} value={state.webhook ? 'webhook' : 'relay'}
+        {state.host && <Segments label={t('farmNotify.channel')} value={state.webhook ? 'webhook' : 'relay'}
           items={[{ key: 'relay', title: t('farmNotify.relay'), disabled: busy },
             { key: 'webhook', title: t('farmNotify.webhook'), disabled: busy }]}
-          onChange={op => edit({ op })} />
+          onChange={op => edit({ op })} />}
         <small>{!state.webhook && state.endpoint ? t('farmNotify.custom', { host: state.endpoint }) :
           t(state.webhook ? 'farmNotify.hookHelp' : 'farmNotify.guide')}</small>
       </div>
       {state.webhook ? <>
         {state.host && <div className="notify-row"><strong>{state.host}</strong>
           {state.signed && <span>{t('farmNotify.signed')}</span>}
-          <button className="link" disabled={busy} onClick={() => edit({ op: 'clear' })}>{t('common.remove')}</button>
+          <button className="link" disabled={busy} onClick={() => remove ? edit({ op: 'clear' }) : setRemove(true)}>
+            {t(remove ? 'farmNotify.confirmClear' : 'common.remove')}</button>
+          {remove && <button className="link" disabled={busy} onClick={() => setRemove(false)}>{t('common.cancel')}</button>}
         </div>}
         <div className="notify-row">
           <input type="password" autoComplete="off" aria-label={t('farmNotify.url')} placeholder={t('farmNotify.url')}

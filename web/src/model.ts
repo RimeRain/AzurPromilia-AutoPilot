@@ -549,8 +549,9 @@ export interface CodexState {
   logs: string[]
 }
 
-export type NotifyKind = 'discord' | 'weCom' | 'feishu' | 'serverChan' | 'webhook'
-export type NotifyTarget = { id: string; kind: NotifyKind; address: string; secret: string; hint?: string }
+export type NotifyKind = 'email' | 'discord' | 'weCom' | 'feishu' | 'serverChan' | 'webhook'
+export type NotifyMail = { from: string; host: string; port: number; startTls: boolean }
+export type NotifyTarget = { id: string; kind: NotifyKind; address: string; secret: string; hint?: string; mail?: NotifyMail }
 export type NotifyOptions = { targets: NotifyTarget[]; events: string[] }
 export type AlertSound = { enabled: boolean; count: number; name?: string }
 export type FarmNotificationState = {

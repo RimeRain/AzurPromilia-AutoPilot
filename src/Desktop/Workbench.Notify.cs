@@ -81,7 +81,9 @@ internal sealed partial class Workbench
         string detail = $"event={notice.Event} kind={target.Kind} pictures={notice.Pictures.Length}";
         try
         {
-            await Notifications.SendAsync(target, notice, cancel).ConfigureAwait(false);
+            if (target.Kind == "email")
+                await EmailNotifications.SendAsync(target, notice, cancel).ConfigureAwait(false);
+            else await Notifications.SendAsync(target, notice, cancel).ConfigureAwait(false);
             _log.Add("notify.sent", detail);
         }
         catch (Exception error) when (error is DataError or OperationCanceledException)

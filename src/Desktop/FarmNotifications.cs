@@ -41,6 +41,8 @@ internal sealed class FarmNotifications
             {
                 byte[] plain = ProtectedData.Unprotect(JsonFile.Read<byte[]>(_file), null, DataProtectionScope.CurrentUser);
                 _current = JsonSerializer.Deserialize<Settings>(plain, JsonFile.Options) ?? new();
+                // A former empty Webhook draft must not activate a previously bound QQ account.
+                if (_current.Webhook && _current.Url == null) _current = _current with { Enabled = false, Webhook = false };
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or DataError or CryptographicException)
             { _log.Add("notify.storage"); }
@@ -171,15 +173,17 @@ internal sealed class FarmNotifications
                 case "read": break;
                 case "toggle": next = next with { Enabled = edit.Enabled == true }; break;
                 case "relay": next = next with { Webhook = false }; break;
-                case "webhook": next = next with { Webhook = true }; break;
-                case "save":
+                case "webhook" when next.Url != null: next = next with { Webhook = true }; break;
+                case "save" when next.Webhook && next.Url != null:
                     if (edit.Url is not { Length: > 0 and <= 2048 } url ||
                         !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
                         uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || edit.Secret?.Length > 256)
                         throw new DataError("notify.hookAddress");
                     next = next with { Url = uri.AbsoluteUri, Secret = edit.Secret, Webhook = true };
                     break;
-                case "clear": next = next with { Url = null, Secret = null }; break;
+                case "clear" when next.Webhook:
+                    next = next with { Enabled = false, Webhook = false, Url = null, Secret = null };
+                    break;
                 case "endpoint" when next.Token == null:
                     if (string.IsNullOrWhiteSpace(edit.Url)) next = next with { Relay = DefaultRelay };
                     else if (edit.Url.Length <= 512 && Uri.TryCreate(edit.Url, UriKind.Absolute, out var endpoint) &&

@@ -50,7 +50,12 @@ internal static class NotificationStore
         targets = options.Targets.Select(t => new
         {
             t.Id, t.Kind, address = "", secret = "",
-            hint = t.Kind == "serverChan" ? "" : new Uri(t.Address).Host
+            hint = t.Kind switch
+            {
+                "serverChan" => "",
+                "email" => t.Address[..1] + "***" + t.Address[t.Address.LastIndexOf('@')..],
+                _ => new Uri(t.Address).Host
+            }
         }).ToArray()
     };
 }

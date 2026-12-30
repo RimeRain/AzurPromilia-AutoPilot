@@ -6,12 +6,19 @@ using System.Text.RegularExpressions;
 
 namespace Apap.Core;
 
-public sealed record NotifyTarget(string Id, string Kind, string Address, string Secret = "")
+public sealed record NotifyMail(string From, string Host, int Port, bool StartTls)
+{
+    internal static bool Mailbox(string address) => address.Length is > 2 and <= 254 &&
+        !address.Any(char.IsControl) && System.Net.Mail.MailAddress.TryCreate(address, out var parsed) &&
+        parsed.Address == address && parsed.Host.Contains('.');
+}
+
+public sealed record NotifyTarget(string Id, string Kind, string Address, string Secret = "", NotifyMail? Mail = null)
 {
     // Blank fields from the UI reference an existing target only. Replacements never inherit a key.
     public NotifyTarget Resolve(NotifyOptions saved)
     {
-        if (Address != "" || Secret != "") return Checked();
+        if (Address != "" || Secret != "" || Mail != null) return Checked();
         return saved.Targets.FirstOrDefault(t => t.Id == Id && t.Kind == Kind) ?? throw new DataError("notify.settings");
     }
 
@@ -19,7 +26,19 @@ public sealed record NotifyTarget(string Id, string Kind, string Address, string
     public NotifyTarget Checked()
     {
         var next = this with { Address = (Address ?? "").Trim(), Secret = (Secret ?? "").Trim() };
-        bool valid = !string.IsNullOrEmpty(Id) && Id.Length <= 64 && next.Address.Length <= 2048 && next.Secret.Length <= 256 && Kind switch
+        if (string.IsNullOrEmpty(Id) || Id.Length > 64) throw new DataError("error.json");
+        if (Kind == "email")
+        {
+            if (Mail == null) throw new DataError("notify.mailConfig");
+            var mail = Mail with { From = (Mail.From ?? "").Trim(), Host = (Mail.Host ?? "").Trim() };
+            string recipient = next.Address.Length == 0 ? mail.From : next.Address;
+            if (!NotifyMail.Mailbox(mail.From) || !NotifyMail.Mailbox(recipient)) throw new DataError("notify.mailAddress");
+            if (mail.Host.Length is 0 or > 253 || Uri.CheckHostName(mail.Host) == UriHostNameType.Unknown ||
+                mail.Port is < 1 or > 65535 || next.Secret.Length is 0 or > 256 || next.Secret.Any(char.IsControl))
+                throw new DataError("notify.mailConfig");
+            return next with { Address = recipient, Mail = mail };
+        }
+        bool valid = Mail == null && next.Address.Length <= 2048 && next.Secret.Length <= 256 && Kind switch
         {
             "serverChan" => Notifications.ServerChanUrl(next.Address) != null,
             "discord" or "weCom" or "feishu" => Uri.TryCreate(next.Address, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps,
