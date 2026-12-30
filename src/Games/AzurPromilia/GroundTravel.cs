@@ -3,7 +3,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-public enum Arrival { Approaching, Confirmed, Skip, Unavailable, Review, RetryTeleport }
+public enum Arrival { Approaching, Confirmed, Skip, Unavailable, Review, RetryTeleport, Reapproach }
 
 /// <summary>One destination at a time. A transport request never advances the waypoint itself.</summary>
 public sealed partial class GroundTravel : IRouteTravel
@@ -417,9 +417,19 @@ public sealed partial class GroundTravel : IRouteTravel
 
         if (target.Kind == WaypointKind.Takeoff && _descentStop == null)
         {
-            if (remaining > target.Radius)
+            if (!inRadius)
             {
-                return Skip(run, "nav.originFar");
+                if (!Mixed || _index == 0) return Skip(run, "nav.originFar");
+                if (_launch.RecheckingPosition(frame.CapturedMs))
+                {
+                    run.Status("nav.checkFlight");
+                    return Arrival.Approaching;
+                }
+                bool walk = Base.LaunchWindow.CanWalkBack(remaining, target.Radius,
+                    !scene.Mounted && !scene.Flying && !scene.InCombat, _launch.Started);
+                run.Stage("farmShiny.launchCheck", $"point={_index + 1} phase=outside distance={remaining:F3} " +
+                    $"radius={target.Radius:F3} mounted={scene.Mounted} flying={scene.Flying} walk={walk}");
+                return walk ? Arrival.Reapproach : Skip(run, "farmShiny.launchDrift");
             }
             if (scene.Flying)
             {

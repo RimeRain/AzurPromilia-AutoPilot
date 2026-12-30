@@ -434,6 +434,8 @@
   "farmShiny.stuckGroundHard": "地面持续受阻，后退后斜前翻越",
   "farmShiny.stuckRemount": "二段跳没有通过，唤飞行坐骑拉升飞越",
   "farmShiny.mountFailed": "起飞失败，未确认进入飞行状态",
+  "farmShiny.launchReturn": "停车后偏离起飞点，步行返回",
+  "farmShiny.launchDrift": "中途起飞时偏离当前节点，未能在起飞范围内恢复",
   "farmShiny.launchCheck": "核对起飞前后的骑乘和飞行状态",
   "farmShiny.dismountFailed": "下骑失败，仍在骑乘或飞行",
   "farmShiny.landingTimeout": "落地确认超时，未能确认稳定落地",

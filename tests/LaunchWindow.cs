@@ -6,6 +6,11 @@ internal static partial class Program
 {
     private static void CheckLaunchWindow()
     {
+        Check(LaunchWindow.CanWalkBack(3.0145, 3, true, 0) &&
+            !LaunchWindow.CanWalkBack(2.8345, 3, true, 0) && !LaunchWindow.CanWalkBack(3, 3, true, 0),
+            "walk back only after leaving the authored takeoff radius");
+        Check(!LaunchWindow.CanWalkBack(3.0145, 3, false, 0) && !LaunchWindow.CanWalkBack(3.0145, 3, true, 123) &&
+            !LaunchWindow.CanWalkBack(5.01, 3, true, 0), "never walk after a launch, while mounted or on a distant fix");
         var grounded = new ConfirmTracker(2, 2);
         Check(!grounded.ConfirmCurrent(true, 4500, 120) && !grounded.ConfirmCurrent(true, 4500, 120) &&
             !grounded.ConfirmCurrent(true, 4619, 120) && grounded.ConfirmCurrent(true, 4620, 120),

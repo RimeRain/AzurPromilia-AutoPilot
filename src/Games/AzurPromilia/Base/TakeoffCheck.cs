@@ -9,7 +9,7 @@ internal enum LaunchStep { Wait, Press, Failed, Mounted }
 internal sealed class TakeoffCheck
 {
     private readonly ConfirmTracker _onFoot = new(2, 2);
-    private long? _settling;
+    private long? _settling, _outsideSince;
     private int _attempts;
     private long _capture;
     public long Started { get; private set; }
@@ -22,9 +22,13 @@ internal sealed class TakeoffCheck
 
     public void Reobserve()
     {
-        _settling = null;
+        _outsideSince = _settling = null;
         _onFoot.Reset();
     }
+
+    // Keep a single window per approach, even if fixes alternate across the edge.
+    public bool RecheckingPosition(long capturedMs) =>
+        capturedMs - (_outsideSince ??= capturedMs) < 450;
 
     public void LostView() => _onFoot.Reset();
 
