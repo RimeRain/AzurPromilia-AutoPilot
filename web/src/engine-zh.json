@@ -226,6 +226,7 @@
   "task.starting": "准备任务",
   "task.interrupted": "上次运行意外中断",
   "task.exception": "任务步骤遇到错误",
+  "home.visitFailed": "家园回访异常，已中断当前执行",
   "task.partial": "部分完成",
   "task.unavailable": "当前任务无法继续",
   "task.resumed": "重新识别当前画面",

@@ -5,7 +5,7 @@ public sealed partial class Engine
     private async Task<bool> ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
         int first = 0, int? count = null, FlowProgress? flow = null, Action<ModuleLog, bool>? report = null)
     {
-        int end = first + (count ?? jobs.Length);
+        int? end = first + count;
         while (true)
         {
             var started = DateTimeOffset.UtcNow;
@@ -15,7 +15,7 @@ public sealed partial class Engine
             // ExecuteBatch has released the input lease and closed the prior journal batch.
             // A rollover is not a route failure. Reload resume marks and reset rounds/retries.
             first = restart.Value;
-            if (count.HasValue) count = end - first;
+            count = end - first;
             _log.Add("task.dayRestart", $"start={started:O} route={jobs[first].RouteId}");
         }
     }
