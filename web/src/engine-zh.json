@@ -685,5 +685,18 @@
   "cloud.statusShort": "状态异常",
   "ready.cloud": "云游戏连接",
   "diagnostics.cloudPhase": "云游戏阶段",
-  "diagnostics.captureId": "画面绑定编号"
+  "diagnostics.captureId": "画面绑定编号",
+  "cli.arguments": "命令行参数无法识别，请核对 --run、--stop、--list 的写法",
+  "cli.data": "已打开的工作台使用另一个数据目录",
+  "cli.busy": "已有任务在执行，本次没有启动",
+  "cli.page": "工作台界面没有响应",
+  "cli.unavailable": "无法连接工作台",
+  "cli.lost": "运行期间工作台已关闭或会话已断开",
+  "cli.steps": "任务已结束，步骤记录读取失败",
+  "cli.stopTimeout": "已发送停止，任务尚未结束",
+  "cli.notFound": "没有找到这个名称或编号的工作流",
+  "cli.duplicate": "有多个同名工作流，请改名或使用编号",
+  "cli.shutdown": "工作流包含关机步骤，需要在界面中启动",
+  "cli.confirm": "工作流包含需要确认的巡航步骤，需要在界面中启动",
+  "cli.plugin": "工作流包含已停用的插件"
 }

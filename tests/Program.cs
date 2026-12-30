@@ -21,6 +21,7 @@ internal static partial class Program
     public static void Main()
     {
         ExplorationArchiveChecks();
+        ExternalRunChecks();
         FarmRecordingChecks();
         PadChecks();
         CheckPageRecovery();

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, copy, flatten, fromJob, insert, playlistForExport, readWorkflow, row, seedAction, switchWorldMap, valid, workflowFile, worldLevels, worldMaps } from '../src/workflowPlan.ts'
+import { appendJobs, attendedIssue, compile, copy, findPlan, flatten, fromJob, insert, playlistForExport, readWorkflow, row, seedAction, switchWorldMap, valid, workflowFile, worldLevels, worldMaps } from '../src/workflowPlan.ts'
 import { parseQueue } from '../src/queueMemory.ts'
 import { listedRoutes, sortedRoutes, transferRoute } from '../src/map/routeOrder.ts'
 
@@ -519,4 +519,19 @@ test('egg selection preserves the map, fixed nests and optional suspects through
   assert.ok(!check({ ...selected, targets: ['a', 'a'] }))
   assert.ok(!check({ ...selected, map: 'other' }))
   assert.ok(!check({ ...selected, route: 'unrelated' }))
+})
+
+test('external commands name a saved plan exactly and never choose between repeated names', () => {
+  const saved = [{ id: 'a', name: 'Daily', rows: [] }, { id: 'b', name: ' Twice ', rows: [] }, { id: 'c', name: 'Twice', rows: [] }]
+  assert.equal(findPlan(saved, 'Daily').id, 'a')
+  assert.equal(findPlan(saved, 'c').id, 'c')
+  assert.throws(() => findPlan(saved, 'daily'), /cli\.notFound/)
+  assert.throws(() => findPlan(saved, 'Twice'), /cli\.duplicate/)
+})
+
+test('external commands refuse plans that need somebody at the screen, ignoring disabled rows', () => {
+  const confirm = { ...row('patrol'), route: 'a', confirm: true }
+  assert.equal(attendedIssue(plan({ ...row('loop'), body: [confirm] })), 'cli.confirm')
+  assert.equal(attendedIssue(plan({ ...confirm, enabled: false }, row('mail'), row('shutdown'))), '')
+  assert.equal(attendedIssue(plan(row('mail'), { ...row('shutdown'), enabled: true })), 'cli.shutdown')
 })

@@ -116,6 +116,27 @@ export function useActive() {
 export function useTaskActive() {
   return useSyncExternalStore(subscribe, () => active() && last?.plugin !== 'explore')
 }
+// Commands from another program. The host waits until a handler is registered.
+export type ExternalCommand = { action: 'list' } | { action: 'run'; name: string }
+type ExternalHandler = (command: ExternalCommand) => object | Promise<object>
+let external: ExternalHandler | undefined
+export function handleExternal(handler: ExternalHandler) {
+  external = handler
+  bridge?.postMessage({ externalReady: true })
+  return () => {
+    if (external !== handler) return
+    external = undefined
+    bridge?.postMessage({ externalReady: false })
+  }
+}
+async function answer(id: string, command: ExternalCommand) {
+  let reply: object
+  try {
+    if (!external) throw new Error('cli.page')
+    reply = await external(command)
+  } catch (error) { reply = { error: error instanceof Error ? error.message : 'app.error' } }
+  bridge?.postMessage({ ...reply, external: id })
+}
 function handleMessage({ data }: MessageEvent) {
   if (!data || typeof data !== 'object') return
   if (data.event === 'hub') {
@@ -126,6 +147,8 @@ function handleMessage({ data }: MessageEvent) {
     receive(data.data)
     if (data.coverageTick && data.data.coverage && last?.coverage === data.data.coverage)
       bridge?.postMessage({ coverageAck: data.coverageTick })
+  } else if (data.event === 'external') {
+    void answer(data.id, data.value)
   } else pending.get(data.id)?.(data)
 }
 bridge?.addEventListener('message', handleMessage)
@@ -137,6 +160,7 @@ window.addEventListener('pagehide', event => {
   for (const [id, finish] of pending) finish({ id, ok: false, error: 'error.cancelled', data: null })
   listeners.clear()
   last = undefined
+  if (external) bridge?.postMessage({ externalReady: false })
 })
 
 // 原生文件选择、控制及写入命令等待宿主回执，避免界面超时后操作仍被执行。
