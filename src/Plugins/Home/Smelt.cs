@@ -280,8 +280,8 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
     private void Process(Scene scene, RunContext run)
     {
         bool Has(string key) => scene.Hits.ContainsKey(key);
-        int free = Enumerable.Range(0, 4).Count(i => Has("idleSlot" + i));
-        if (Enumerable.Range(4 - free, free).Any(i => !Has("idleSlot" + i))) { _lastFree = -1; return; }
+        int free = scene.HomeFreeSlots;
+        if (free < 0) { _lastFree = -1; return; }
         if (_phase is Phase.Inspect or Phase.Claim or Phase.Verify && _lastFree != free)
         {
             _lastFree = free;
@@ -292,13 +292,14 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
         {
             if (free == _free) Retry(scene, run, _button);
             if (free <= _free) return;
+            _queue.Collected();
             run.Stage("smelt.collected");
             Next(Phase.Inspect, run);
         }
         if (_phase == Phase.Verify && free != _free)
         {
             if (free != _free - 1 || _pendingBatch == null) return;
-            _queue.Add(_pendingBatch);
+            _queue.Add(_pendingBatch.BatchSeconds(), DateTimeOffset.UtcNow);
             _pendingBatch = null;
             run.Stage(run.Live with { CompletedActions = ++_actions, Status = "smelt.scheduled" }, $"actions={_actions}");
             AdvanceItem();
@@ -317,7 +318,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
                     return;
                 }
             if (Has("readySlot")) return;
-            _queue.Observe(scene, free);
+            if (_queue.NeedsReading) _queue.Observe(free, scene.QueueSeconds(), DateTimeOffset.UtcNow);
             if (free > 0 && _item < 4 && module is "craft" or "cook" && !Has("tabReady"))
             {
                 if (_tabClicks < 3 && game.Click(run, scene, "catalogTab", 1200)) _tabClicks++;
@@ -401,13 +402,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
             Next(Phase.Inspect, run);
             return;
         }
-        int amount = 0;
-        foreach (var key in scene.Hits.Keys)
-            if (key.StartsWith("amount.", StringComparison.Ordinal) && int.TryParse(key[7..], out int n))
-            {
-                if (amount != 0) return;
-                amount = n;
-            }
+        int amount = scene.HomeAmount();
         if (amount is <= 0 or > 500) return;
         if (_phase is Phase.Select or Phase.Quality && (order.Quantity == 0 || amount < order.Quantity))
         {

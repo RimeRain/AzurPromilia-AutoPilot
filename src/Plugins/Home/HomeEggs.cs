@@ -59,7 +59,7 @@ public sealed partial class HomeTask
             return StepResult.Continue;
         }
         if (hits.ContainsKey("eggGap")) return StepResult.Continue;
-        int rows = Seconds(scene, "eggRows.");
+        int rows = scene.EggRows();
         if (rows is < 1 or > 5 || !hits.TryGetValue("eggRow0", out var first) || thumb.Height == 0 && !(top && bottom))
             return StepResult.Continue;
 

@@ -348,6 +348,11 @@ internal static partial class Program
         Check(due.Select(j => j.Building).SequenceEqual([1, 7]) && due.All(j => j.Home!.Modules is ["craft"] && !j.Rescan && !j.Home.Harvest),
             "only merged buildings revisit without repeating startup");
         Check(alarm.Visits.Length == 3, "dispatch alone must not lose unstarted buildings");
+        Check(alarm.DueGroup(now.AddMinutes(6), hatchRun) is [{ Building: 5 }],
+            "unfinished first group must yield to the next ready group");
+        Check(alarm.DueGroup(now.AddMinutes(6), hatchRun) is [{ Building: 1 }, { Building: 7 }],
+            "unfinished group remains eligible after wraparound");
+        HomeQueueChecks(now, homeJob);
         alarm.Schedule(hatchRun, new("craft", 1, default, homeJob, false));
         var restored = new HomeAlarm();
         var handover = JsonSerializer.SerializeToUtf8Bytes(index with { Visits = alarm.Visits }, JsonFile.Options);

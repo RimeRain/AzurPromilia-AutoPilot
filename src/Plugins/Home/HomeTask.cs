@@ -249,8 +249,9 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             return StepResult.Continue;
         }
         _entry = null;
-        int free = Enumerable.Range(0, 4).Count(i => Has("idleSlot" + i));
-        int amount = !_hatch ? Seconds(scene, "amount.") : 0;
+        int free = scene.HomeFreeSlots;
+        int amount = !_hatch && _phase is Phase.Select or Phase.Quality or Phase.Quantity or Phase.Verify
+            ? scene.HomeAmount() : 0;
         string? quality = Has("qualityLow") == Has("qualityHigh") ? null : Has("qualityLow") ? "qualityLow" : "qualityHigh";
         bool SelectedRecipe() => Has("selectedRecipe" + Recipe) &&
             !Enumerable.Range(0, 7).Any(i => i != Recipe && (Has("product" + i) || Has("selectedRecipe" + i)));
@@ -264,8 +265,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             _sample = (_hatch ? _egg : Recipe, amount, _hatch ? detail : quality);
             return previous == _sample;
         }
-        // Idle slots form a suffix. Never interpret a missing middle label as a successful submission.
-        if (Enumerable.Range(4 - free, free).Any(i => !Has("idleSlot" + i)))
+        if (free < 0)
         {
             _lastFree = -1;
             return StepResult.Continue;
@@ -299,7 +299,11 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             {
                 if (free <= _idle || _hatch && free != _idle + 1) return StepResult.Continue;
                 _claims++;
-                if (!_hatch) run.Stage("home.collected");
+                if (!_hatch)
+                {
+                    _queue.Collected();
+                    run.Stage("home.collected");
+                }
             }
             else if (free != _idle - 1) return StepResult.Continue;
             else if (_hatch)
@@ -310,7 +314,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             else
             {
                 _retriedOrder = -1;
-                _queue.Add(_pendingBatch!);
+                _queue.Add(_pendingBatch!.BatchSeconds(), DateTimeOffset.UtcNow);
                 _pendingBatch = null;
                 _submits++;
                 _probeMinimum = _tailBatch = false;
@@ -358,7 +362,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             if (_hatch && _pass == NestPass.Collect && _targets != null && Plans.FirstOrDefault(p => p.Number == _number) is { } plan)
             {
                 int done = Enumerable.Range(0, 4).Count(i => Has("readySlot" + i));
-                if (!HomeSchedule.Matches(plan, 4 - free, done, Seconds(scene, "clock" + done + "."), DateTimeOffset.UtcNow))
+                if (!HomeSchedule.Matches(plan, 4 - free, done, scene.QueueSeconds(done), DateTimeOffset.UtcNow))
                     return job.Building > 0 || _partial ? Finish(run, "home.incompleteScan") : Rescan(run, true);
             }
             Next(Phase.Inspect, run);
@@ -400,7 +404,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 return StepResult.Continue;
             }
             if (_hatch) return _pass == NestPass.Collect ? Finish(run) : SettleQueue(run);
-            _queue.Observe(scene, free);
+            if (_queue.NeedsReading) _queue.Observe(free, scene.QueueSeconds(), DateTimeOffset.UtcNow);
             if (job.MillUntilEmpty && (free == 0 || _order.Current == null))
             {
                 armVisit(_number, _queue.End, _queue.Estimated);
@@ -554,7 +558,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         {
             _probeMinimum = false;
             _tailBatch = true;
-            _expected = Seconds(scene, "amount.");
+            _expected = scene.HomeAmount();
             Next(Phase.Quantity, run);
         }
         return StepResult.Continue;

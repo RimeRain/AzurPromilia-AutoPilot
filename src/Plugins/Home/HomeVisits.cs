@@ -112,17 +112,6 @@ public sealed partial class HomeTask
         return StepResult.Continue;
     }
 
-    private static int Seconds(Scene scene, string prefix)
-    {
-        int result = 0;
-        foreach (string key in scene.Hits.Keys)
-        {
-            if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
-            if (result != 0 || !int.TryParse(key.AsSpan(prefix.Length), out result)) return 0;
-        }
-        return result;
-    }
-
     private StepResult SettleQueue(RunContext run)
     {
         _settleUntil = run.NowMs + 1000;
@@ -158,7 +147,7 @@ public sealed partial class HomeTask
         if (free != _idle || Has("readySlot")) return RecheckNest(run);
         if (_slot < 0)
         {
-            int clock = Seconds(scene, "clock0.");
+            int clock = scene.QueueSeconds();
             var active = Has("eggTop") ? Enumerable.Range(0, 25).Where(i => Has("activeEgg" + i)).ToArray() : [];
             var waiting = Has("eggTop") ? Enumerable.Range(0, 25).Where(i => Has("waitingEgg" + i)).ToArray() : [];
             if ((clock == 0 || waiting.Length != _times.Length - 1) && run.NowMs < _retryUntil)
@@ -187,7 +176,7 @@ public sealed partial class HomeTask
                     return StepResult.Continue;
                 }
                 if (!Has("selectedEgg" + egg) || Has("incubate")) return StepResult.Continue;
-                int time = Seconds(scene, "eggTime.");
+                int time = scene.BatchSeconds();
                 if (time == 0) return StepResult.Continue;
                 if (_slot == 0) _measured = DateTimeOffset.UtcNow;
                 _times[_slot] = time;
