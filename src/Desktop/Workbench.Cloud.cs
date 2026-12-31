@@ -252,10 +252,12 @@ internal sealed partial class Workbench
         CloudWebHost? relock;
         lock (_control)
         {
-            if (_closed || intent != _intent) throw new DataError("error.cancelled");
+            bool codex = command is "codexScanStart" or "codexFarmStart";
+            if (_closed || intent != _intent || codex && _pendingCodex != (command, intent))
+                throw new DataError("error.cancelled");
             // Preparation may reclaim the interactive surface and reconnect the stream.
             // Check ownership before either side effect; start still rechecks under this lock.
-            if (command is "codexScanStart" or "codexFarmStart" ? !SessionIdle : CodexActive)
+            if (codex ? !SessionIdle : CodexActive)
                 throw new DataError("settings.running");
             if (revisit && _cloudView.Interactive) throw new DataError("error.cancelled");
             relock = _cloudView.Interactive ? _cloudWeb : null;

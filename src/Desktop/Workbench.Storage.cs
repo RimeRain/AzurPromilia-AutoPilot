@@ -16,10 +16,10 @@ internal sealed partial class Workbench
     private static bool Stable(string id) => PackFiles.ValidName(id) && id == id.ToLowerInvariant();
 
     // Caller supplies host identifiers, never a path from content. Existing ledgers stay in place.
-    internal static string ToolDirectory(string root, bool japanese, string tool, string? pack = null)
+    internal static string ToolDirectory(string root, bool japanese, string tool, string? pack = null, bool community = false)
     {
         if (!Stable(tool) || pack != null && !Stable(pack)) throw new DataError("pack.path");
-        string relative = pack != null ? Path.Combine("tools", "workshop", pack, tool) : tool switch
+        string relative = pack != null ? Path.Combine("tools", community ? "community" : "workshop", pack, tool) : tool switch
         {
             "egg" => "eggs",
             "daily-chests" => "daily-chests",
@@ -85,6 +85,7 @@ internal sealed partial class Workbench
             {
                 ["tools", "builtin", var id, _, ..] => ("", id, 3),
                 ["tools", "workshop", var source, var id, _, ..] => (source, id, 4),
+                ["tools", "community", var source, var id, "state", ..] => (source, id, 4),
                 _ when ledger => ("", "daily-chests", 1),
                 _ => ("", "", 0)
             };
@@ -121,9 +122,9 @@ internal sealed partial class Workbench
 
         static string Category(string path, string extension)
         {
-            if (path.StartsWith("workshop/")) return "workshop";
             bool ja = path.StartsWith("ja-jp/");
             string local = ja ? path[6..] : path;
+            if (path.StartsWith("workshop/") || local.StartsWith("community-v1/")) return "workshop";
             if (local == "eggs/results.json") return ja ? "eggJaState" : "eggState";
             if (local.StartsWith("eggs/") && ValidEvidence(local[5..])) return ja ? "eggJaImages" : "eggImages";
             if (local.StartsWith("tools/") || local.StartsWith("daily-chests/ledger-")) return "tools";

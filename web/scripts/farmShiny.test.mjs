@@ -287,6 +287,19 @@ test('farm search and formation checks follow global preferences for mixed and S
   assert.equal(farmPreferences(saved, 'general').settings.verifyTeam, false)
 })
 
+test('ignore errors is opt-in and follows mixed and legacy S jobs across maps', () => {
+  assert.equal(farmPreferences(readFarmLoop('{}')).settings.ignoreErrors, false)
+  assert.equal(farmPreferences(readFarmLoop('{"settings":{"ignoreErrors":"true"}}')).settings.ignoreErrors, false)
+  const loop = farmPreferences(readFarmLoop('{"rounds":4,"settings":{"ignoreErrors":true}}'))
+  const selected = [{ ...lines[0], purpose: 'farm_mixed' }, lines[2]]
+  const jobs = farmJobs(selected, loop)
+  assert.deepEqual(jobs.map(j => [j.rounds, j.farmSettings.ignoreErrors]), [[4, true], [4, true]])
+  assert.deepEqual(parseQueue(JSON.stringify(jobs)).jobs, jobs)
+  assert.deepEqual(compile(plan(row('farm_shiny')), [], '', [], { lines: selected, loop }).jobs, jobs)
+  assert.equal(farmPreferences(loop, 'axis').settings.ignoreErrors, true)
+  assert.equal(farmPreferences(loop, 'general').settings.ignoreErrors, false)
+})
+
 test('find policy follows each map, workflow and queue without changing shared routes', () => {
   const selected = [{ ...lines[0], purpose: 'farm_mixed' }, lines[2]]
   for (const findAction of ['skip', 'pause', 'off']) {

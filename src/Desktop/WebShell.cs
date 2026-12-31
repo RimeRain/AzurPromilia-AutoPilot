@@ -20,7 +20,7 @@ internal sealed partial class Shell
     private int _pageGeneration;
     private long _coverageAck;
     private int _pauseSequence;
-    private int _scanStops, _farmStops;
+    private int _scanStops, _farmStops, _communityStops;
     internal int PendingCommands { get; private set; }
 
     internal void InvalidatePendingControl()
@@ -328,7 +328,7 @@ internal sealed partial class Shell
                 FileName = "APAP-" + ReadFileName(body.GetProperty("plan").GetProperty("name").GetString()) + ".workflow.json"
             },
             "importRoute" => new OpenFileDialog { Title = T("dialog.route"), Filter = T("filter.json") },
-            "importPack" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
+            "importPack" or "importCommunity" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
             "exportPack" or "exportRoute" or "exportPlaylist" => new SaveFileDialog
             {
                 Title = T("dialog.export"), Filter = T("filter.zip"), FileName = "APAP-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
@@ -348,10 +348,11 @@ internal sealed partial class Shell
     }
 
     // A targeted stop can arrive while the dispatcher awaits the child view.
-    private int CodexStops(string command) => command switch
+    private int TargetedStops(string command) => command switch
     {
         "codexScanStart" => _scanStops,
         "codexFarmStart" => _farmStops,
+        "communityRun" => _communityStops,
         _ => 0
     };
 
@@ -370,12 +371,13 @@ internal sealed partial class Shell
         {
             if (command == "codexScanStop") _scanStops++;
             if (command == "codexFarmStop") _farmStops++;
-            if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "resume")
+            if (command == "communityCancel") _communityStops++;
+            if (command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "communityRun" or "resume")
             {
                 int pause = Volatile.Read(ref _pauseSequence);
-                int stops = CodexStops(command);
+                int stops = TargetedStops(command);
                 await _controller.WaitForView(cancel);
-                if (stops != CodexStops(command) || pause != Volatile.Read(ref _pauseSequence) || epoch != _remote!.Epoch)
+                if (stops != TargetedStops(command) || pause != Volatile.Read(ref _pauseSequence) || epoch != _remote!.Epoch)
                     throw new DataError("error.cancelled");
             }
             string reply = await _remote!.Ask("invoke", new { id, command, body, file }, 600, epoch);
@@ -444,7 +446,7 @@ internal sealed partial class Shell
             int? epoch = message.TryGetProperty("epoch", out var stamp) && stamp.ValueKind == JsonValueKind.Number &&
                 stamp.TryGetInt32(out int value) ? value : null;
             if (_remote != null && command == "pause") InvalidatePendingControl();
-            if (_remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "resume" or "sessionLaunch")
+            if (_remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart" or "communityRun" or "resume" or "sessionLaunch")
             {
                 // The renderer counts pauses too; only emergency edges advance the worker pipe.
                 epoch -= Volatile.Read(ref _pauseSequence);
@@ -457,7 +459,7 @@ internal sealed partial class Shell
             // A native file dialog must run after the WebView callback has returned.
             bool session = command.StartsWith("session", StringComparison.Ordinal);
             string? file = session || _remote != null && command is "start" or "explore" or "codexScanStart" or "codexFarmStart"
-                or "codexScanStop" or "codexFarmStop" or "pause" or "stop" or "resume" or "feedbackMark"
+                or "codexScanStop" or "codexFarmStop" or "communityRun" or "communityCancel" or "pause" or "stop" or "resume" or "feedbackMark"
                 ? null : await Dispatcher.InvokeAsync(() => _closing.IsCancellationRequested ? null : Dialog(command, body), DispatcherPriority.Normal);
             var cancel = _closing.Token;
             cancel.ThrowIfCancellationRequested();

@@ -1,6 +1,27 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/Games/AzurPromilia/CommunityProgram.cs" Link="CommunityProgram.cs"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/material-plan/plugin.json" LogicalName="community.material-plan"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/calculations.json" LogicalName="community.calculations"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/action-cases.json" LogicalName="community.action-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/cases.json" LogicalName="community.cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/codex-list/plugin.json" LogicalName="community.codex-list"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/home-drafts/plugin.json" LogicalName="community.home-drafts"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/world-ready/plugin.json" LogicalName="community.world-ready"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/scene-guide/plugin.json" LogicalName="community.scene-guide"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/scene-cases.json" LogicalName="community.scene-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/world-signals/plugin.json" LogicalName="community.world-signals"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/signal-cases.json" LogicalName="community.signal-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/map-check/plugin.json" LogicalName="community.map-check"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/nav-cases.json" LogicalName="community.nav-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/patrol-request/plugin.json" LogicalName="community.patrol-request"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/patrol-cases.json" LogicalName="community.patrol-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/goto-check/plugin.json" LogicalName="community.goto-check"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/patrol-followup/plugin.json" LogicalName="community.patrol-followup"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/task-cases.json" LogicalName="community.task-cases"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/reward-check/plugin.json" LogicalName="community.reward-check"/>
+    <EmbeddedResource Include="../docs/workshop-plugin/reference-cases.json" LogicalName="community.reference-cases"/>
     <EmbeddedResource Include="../src/Windows/ChildDialogWords.json" LogicalName="ChildDialogWords.json"/>
     <Compile Include="../src/Games/AzurPromilia/FlightClearance.cs" Link="FlightClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ReturnClearance.cs" Link="ReturnClearance.cs"/>

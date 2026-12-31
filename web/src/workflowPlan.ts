@@ -89,7 +89,7 @@ export function farmPreferences(loop: FarmLoop, reset?: 'axis' | 'general'): Far
   const output = saved ? { smart, delay, axis, rotation: { ...defaults, ...skills } }
     : { smart: true, delay: 140, rotation: defaults }
   return { ...(reset === 'general' ? defaultFarmLoop : loop), party: undefined,
-    settings: { deathRetryCount: 0, patrolLanding: true, bossVisit: 'dailyVisit', fullSearch: true, verifyTeam: false,
+    settings: { deathRetryCount: 0, patrolLanding: true, bossVisit: 'dailyVisit', fullSearch: true, verifyTeam: false, ignoreErrors: false,
       findAction: reset !== 'general' && oldPause === true ? 'pause' : 'skip', requireWorld: true, minimapScore: 0,
       ...(reset === 'general' ? {} : general), ...output, shinyAxis: reset !== 'axis' && !!shinyAxis } }
 }
@@ -130,7 +130,7 @@ export function readFarmSettings(raw: unknown): FarmOverrides | undefined {
   if (source.findAction === 'off' || source.findAction === 'skip' || source.findAction === 'pause')
     out.findAction = source.findAction
   else if (typeof source.pauseOnFind === 'boolean') out.pauseOnFind = source.pauseOnFind
-  for (const key of ['shinyAxis', 'scan', 'patrolLanding', 'requireWorld', 'fullSearch', 'verifyTeam'] as const)
+  for (const key of ['shinyAxis', 'scan', 'patrolLanding', 'requireWorld', 'fullSearch', 'verifyTeam', 'ignoreErrors'] as const)
     if (typeof source[key] === 'boolean') out[key] = source[key]
   if (range(source.minimapScore, 1)) out.minimapScore = source.minimapScore
   if (range(source.refreshSeconds, 180)) out.refreshSeconds = source.refreshSeconds
@@ -179,11 +179,12 @@ export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string,
     if (loop.settings && lines.some(line => line.mapId === farmMap && !line.previewOnly &&
       (line.purpose === 'farm_mixed' || line.farmStations || (line.purpose === 'farm_shiny' && line.spatialVersion === 1))))
       job.farmSettings = loop.settings
-    else if (loop.settings?.findAction || loop.settings?.fullSearch === false || loop.settings?.verifyTeam)
+    else if (loop.settings?.findAction || loop.settings?.fullSearch === false || loop.settings?.verifyTeam || loop.settings?.ignoreErrors)
       job.farmSettings = {
         ...(loop.settings.findAction && { findAction: loop.settings.findAction }),
         ...(loop.settings.fullSearch === false && { fullSearch: false }),
         ...(loop.settings.verifyTeam && { verifyTeam: true }),
+        ...(loop.settings.ignoreErrors && { ignoreErrors: true }),
       }
     if (loop.settings?.smart == null && loop.party && lines.some(line => line.mapId === farmMap && !line.previewOnly && line.lineParty))
       job.party = { ...loop.party }

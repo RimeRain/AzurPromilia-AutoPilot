@@ -15,11 +15,11 @@ internal static partial class Program
         _passed++;
     }
 
-    private static void Close(double actual, double expected, string test) =>
-        Check(Math.Abs(actual - expected) < 1e-7, test);
+    private static void Close(double actual, double expected, string test) => Check(Math.Abs(actual - expected) < 1e-7, test);
 
     public static void Main()
     {
+        CommunityChecks();
         ExplorationArchiveChecks();
         ExternalRunChecks();
         NotificationChecks();

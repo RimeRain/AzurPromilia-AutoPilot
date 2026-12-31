@@ -124,7 +124,7 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
 
 function ToolProgress() {
   const data = useSnapshot()
-  if (!data?.workflow?.plan.startsWith('tools.')) return null
+  if (!data || !(data.workflow ? data.workflow.plan.startsWith('tools.') : data.plugin === 'rewards')) return null
   return <div className="panel tool-progress">
     <StateTag snapshot={data} />
     <Progress data={data} />

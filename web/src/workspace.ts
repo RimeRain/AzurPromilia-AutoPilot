@@ -1,3 +1,4 @@
+import type { CommunityStart } from './communityModel'
 import { isFarm } from './map/discoveryFilters'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { desktop, handleExternal, receive, request, type ExternalCommand } from './bridge'
@@ -357,18 +358,20 @@ export function useWorkspaceState() {
   const latestExternal = useRef(runExternal)
   latestExternal.current = runExternal
   useEffect(() => ready ? handleExternal(command => latestExternal.current(command)) : undefined, [ready])
-  async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
+  async function start(jobs: Job[] | CommunityStart, workflow?: import('./workflowPlan').Schedule) {
     if (savingSettings) return
-    if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
+    if (!Array.isArray(jobs) ? disabledPlugins.includes(jobs.kind) :
+      jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
       go('plugins')
       return
     }
     if (starting) return
     setStarting(true)
     try {
-      receive(await request('start', { jobs, workflow }))
+      receive(await request('start', Array.isArray(jobs) ? { jobs, workflow } : { communityTask: jobs.communityTask }))
       // A run is followed on the page of its task: the map for a patrol, the farm page, the page of the farm batch.
-      if (!workflow) go(jobs[0]?.plugin === 'egg' ? 'egg' : jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
+      if (!Array.isArray(jobs)) go(jobs.kind === 'patrol' ? 'map' : 'tools')
+      else if (!workflow) go(jobs[0]?.plugin === 'egg' ? 'egg' : jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
     } catch (error) {
       resources.handleStartError(error)
     } finally {

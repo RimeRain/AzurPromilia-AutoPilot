@@ -20,6 +20,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Contains("--community-probe"))
+            return Task.Run(() => CommunityProbe.RunAsync(args, Content)).GetAwaiter().GetResult();
         if (args.Any(a => a is "--run" or "--stop" or "--list"))
         {
             LoadText();

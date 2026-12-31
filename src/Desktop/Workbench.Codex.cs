@@ -203,7 +203,8 @@ internal sealed partial class Workbench
     {
         lock (_control)
         {
-            if (_closed || intent != _intent) throw new DataError("error.cancelled");
+            if (_closed || intent != _intent || _pendingCodex != (farm ? "codexFarmStart" : "codexScanStart", intent))
+                throw new DataError("error.cancelled");
             if (_interactive) throw new DataError("session.hideFirst");
             if (!SessionIdle)
                 throw new DataError("settings.running");
