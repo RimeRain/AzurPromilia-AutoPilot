@@ -19,6 +19,7 @@ public sealed partial class GameVision : IDisposable
     }
 
     private readonly ScreenRules rules;
+    internal HudProfile WideHud { get; }
     internal bool Fury(Frame frame) => rules.Areas.TryGetValue("bossFury", out var zone) &&
         BossBar.Fury(frame, zone.Bounds(frame.Content), out _, out _, out _);
     private readonly ReadText readText;
@@ -49,6 +50,7 @@ public sealed partial class GameVision : IDisposable
         PageGraph? graph = null, string ocrEngine = "onnx")
     {
         rules = ScreenRules.Load(visualRoot, locale);
+        WideHud = rules.Hud with { ArcDeg = 98 };
         string arrowFile = Path.Combine(visualRoot, "..", "icons", "common", "player-arrow.png");
         if (!File.Exists(arrowFile))
             arrowFile = Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "icons", "common", "player-arrow.png");
@@ -122,7 +124,7 @@ public sealed partial class GameVision : IDisposable
         // Recheck the wider arc seen in the recorded HUD before accepting an outlier.
         if (scene.CameraDeg is double direct &&
             (registered == null || Math.Abs(Geometry.Turn(direct, registered.Value.Angle)) <= 12)) return direct;
-        var wide = Compass.Camera(frame, mini, rules.Hud with { ArcDeg = 98 });
+        var wide = Compass.Camera(frame, mini, WideHud);
         if (wide is double alternate && (registered == null ||
             Math.Abs(Geometry.Turn(alternate, registered.Value.Angle)) <= 12)) return alternate;
         return scene.CameraDeg is double primary && wide is double other &&

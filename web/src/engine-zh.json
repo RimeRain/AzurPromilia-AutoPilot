@@ -336,6 +336,7 @@
   "nav.arrived": "已到达目标",
   "nav.rejoin": "接回当前路段",
   "nav.heading": "重新判断朝向",
+  "nav.headingProbe": "短距离前进，校正朝向",
   "nav.turn": "调整方向",
   "nav.forward": "前往下个航点",
   "nav.stuck": "绕开当前障碍",

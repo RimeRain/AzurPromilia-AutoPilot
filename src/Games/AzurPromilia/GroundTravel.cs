@@ -99,7 +99,8 @@ public sealed partial class GroundTravel : IRouteTravel
         _planner = new GroundPlanner(atlas, route, game.NavMesh, executing: position != null);
         if (game.Fights && !route.Flight)
             game.CombatGround = new(_planner.CombatLayers(), _planner.Layers);
-        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed) { Locator = game.Locator, Delay = game.CloudDelay };
+        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed)
+            { Locator = game.Locator, Delay = game.CloudDelay, WideHud = game.WideHud };
         _movement.OnRelease = at =>
         {
             EndMovingHold(at);

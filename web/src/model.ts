@@ -340,7 +340,7 @@ export type Snapshot = {
   flying: boolean
   headingDeg?: number | null
   cameraDeg?: number | null
-  cameraSource?: 'atlas' | 'mouse' | 'arrow' | 'raw' | 'lost' | null
+  cameraSource?: 'atlas' | 'mouse' | 'arrow' | 'raw' | 'motion' | 'lost' | null
   confidence: number
   measured: TrackPoint[]
   measuredCount: number

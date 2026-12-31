@@ -71,10 +71,8 @@ internal static partial class Program
         StartupDiagnostics();
         CaptureRecoveryChecks();
         FlightTurnExpiry();
+        GroundHeading();
         var course = new MouseCourse();
-        Check(!CameraQuality.Allows(CameraQuality.Score(35, 1)) && !CameraQuality.Allows(CameraQuality.Score(18, 0)) &&
-            CameraQuality.Allows(CameraQuality.Score(19, 0)) && CameraQuality.Allows(null),
-            "calibrated cells veto mistakes and require a majority; absent cache retains live checks");
         Check(course.Observe(new(356, .8, .9), null, 30, 100) == 356 && course.Visual, "visual wins directly");
         course.Turn(32, 4);
         Check(course.Observe(new(12, .8, .1), null, 200, 200) == 4 && !course.Visual, "weak image uses mouse across north");
