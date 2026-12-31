@@ -509,7 +509,7 @@ type StorageTool = { japanese: boolean; pack: string; tool: string }
 type StorageQuery =
   | { scope: 'allPatrol'; days: 0 }
   | { scope: 'history' | 'images' | 'legacy' | 'logs' | 'exports' | 'shots' | 'cache' | EggImageScope; days: number }
-  | (StorageTool & { scope: 'toolCache'; days: number })
+  | (StorageTool & { source?: 'builtin' | 'workshop'; scope: 'toolCache'; days: number })
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export type UpdateProxy = { mode: 'system' | 'direct' | 'http' | 'socks5'; port: number }
@@ -698,7 +698,8 @@ export interface Commands {
     partial: boolean
     groups: Record<string, { count: number; bytes: number }>
     eggDetails: Record<EggImageScope, { missing: number; orphan: number; unavailable: boolean }>
-    toolData: (StorageTool & { state: number; evidence: number; cache: number; cacheFiles: number; unknown: number })[]
+    toolData: (StorageTool & { source?: 'builtin' | 'workshop' | 'community';
+      state: number; evidence: number; cache: number; cacheFiles: number; unknown: number })[]
     toolRuns: { plugin: string; count: number; oldest: number }[]
   }]
   previewStorage: [StorageQuery, {

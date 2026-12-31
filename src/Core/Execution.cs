@@ -430,7 +430,7 @@ public sealed partial class Engine : IAsyncDisposable
         _log.Add(key, RecentLog.ExceptionDetail(error), failure: key != "task.failed");
     }
 
-    private async Task<(bool Done, int? Restart)> ExecuteBatch(DateOnly day, Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
+    private async Task<(QueueResult Result, int? Restart)> ExecuteBatch(DateOnly day, Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
         int first, int? count, FlowProgress? flow, Action<ModuleLog, bool>? report)
     {
         lifetime.ThrowIfCancellationRequested();
@@ -461,7 +461,7 @@ public sealed partial class Engine : IAsyncDisposable
             {
                 // An earlier job may have run past reset since we read yesterday's route badges.
                 if (JobPlan.RestartIndex(jobs, first, startIndex, day, DateTimeOffset.UtcNow) is int rollover)
-                    return (false, rollover);
+                    return (QueueResult.Failed, rollover);
                 continue;
             }
             int firstSlot = slotIndex;
@@ -482,7 +482,7 @@ public sealed partial class Engine : IAsyncDisposable
                         while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
                         var now = DateTimeOffset.UtcNow;
                         if (JobPlan.RestartIndex(jobs, first, index, day, now) is int restart)
-                            return (false, restart);
+                            return (QueueResult.Failed, restart);
                         RunContext run;
                         var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         lock (_gate)
@@ -578,7 +578,7 @@ public sealed partial class Engine : IAsyncDisposable
                         if (count != null && job.EndsWorkflowStep(result, retry >= limit, run.Id))
                         {
                             if (job.Plan?.ReviewBatch is { } close) await close(batch, lifetime).ConfigureAwait(false);
-                            return (false, null);
+                            return (QueueResult.Failed, null);
                         }
                         if (result is "task.failed" or "task.unavailable")
                         {
@@ -624,13 +624,13 @@ public sealed partial class Engine : IAsyncDisposable
                     job.Plugin == leader.Plugin && !job.SkipCompleted(results)))
                 await review(batch, lifetime).ConfigureAwait(false);
         }
-        if (count != null) return (!unresolved, null);
+        if (count != null) return (unresolved ? QueueResult.UnresolvedLines : QueueResult.Done, null);
         lock (_gate)
         {
             lifetime.ThrowIfCancellationRequested();
             _state = completed ? RunState.Done : RunState.Failed;
             if (partial) _run?.Status("task.partial");
-            return (completed, null);
+            return (completed ? QueueResult.Done : QueueResult.Failed, null);
         }
     }
 
@@ -654,8 +654,8 @@ public sealed partial class Engine : IAsyncDisposable
     private async Task<StepResult?> ExecuteRound(IActivity activity, RunContext run, CancellationToken lifetime, bool resumeByRoute,
         Func<Job, IActivity>? create = null)
     {
-        int consecutiveErrors = 0;
-        bool reset = false, claimed = false, activityErrorsOnly = true;
+        var faults = new RoundFaults();
+        bool reset = false, claimed = false;
         long? faultAt = null;
         while (true)
         {
@@ -672,6 +672,11 @@ public sealed partial class Engine : IAsyncDisposable
                 run.RestartAfterTakeover = false;
                 resume = run.ResumePending;
                 run.ResumePending = false;
+                if (resume || restart)
+                {
+                    faults.Clear();
+                    faultAt = null;
+                }
                 if (restart && resumeByRoute && !activity.ResumeAfterTakeover)
                 {
                     run.ReviewReason = null;
@@ -723,8 +728,7 @@ public sealed partial class Engine : IAsyncDisposable
                         }
                     }
                     else pulse.ThrowIfCancellationRequested();
-                    consecutiveErrors = 0;
-                    activityErrorsOnly = true;
+                    faults.Clear();
                     if (result == StepResult.Review || run.ReviewReason != null)
                     {
                         Pause(run.ReviewReason ?? run.Live.Status, pulse);
@@ -742,17 +746,28 @@ public sealed partial class Engine : IAsyncDisposable
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                lifetime.ThrowIfCancellationRequested();
+                if (!pulse.IsCancellationRequested) run.Release();
+                FaultAction action;
+                lock (_gate)
+                {
+                    lifetime.ThrowIfCancellationRequested();
+                    // Pause revokes input under this lock. Discard late faults from that pulse.
+                    action = faults.Record(inActivity, pulse.IsCancellationRequested);
+                }
+                if (action == FaultAction.Interrupted)
+                {
+                    reset = true;
+                    continue;
+                }
                 faultAt = run.NowMs;
-                run.Release();
-                // A mixed sequence involving input recovery or capture is not a line fault.
-                activityErrorsOnly &= inActivity;
-                if (++consecutiveErrors >= 3)
+                if (action != FaultAction.Retry)
                 {
                     lifetime.ThrowIfCancellationRequested();
                     run.Fail(ex is DataError problem ? problem.Key : "task.exception", RecentLog.ExceptionDetail(ex));
-                    if (activityErrorsOnly && !pulse.IsCancellationRequested && activity.TrySkipFaultedLine(run, run.FrameSequence))
+                    if (action == FaultAction.TrySkipLine && activity.TrySkipFaultedLine(run, run.FrameSequence))
                     {
-                        consecutiveErrors = 0;
+                        faults.Clear();
                         faultAt = null;
                         reset = false;
                         run.ReviewReason = null;

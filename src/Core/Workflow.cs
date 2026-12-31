@@ -3,6 +3,13 @@ namespace Apap.Core;
 public sealed record FlowStep(string Id, int Count, int Repeats, int Gap, bool Skip, int Seconds, bool Confirm, FlowRule? When = null, FlowRule? Binding = null, string Target = "",
     Dictionary<string, FlowRule>? Bindings = null, FlowRule[]? Rules = null, FlowBranch[]? Path = null)
 {
+    public void FinalizeOutputs(Dictionary<string, Dictionary<string, object>> env, bool unresolvedLines)
+    {
+        // A deferred line fault can fail the batch after a successful map. Keep its attempt log intact.
+        if (unresolvedLines && env.TryGetValue(Id, out var last) && last.GetValueOrDefault("completed") is true)
+            env[Id] = new(last) { ["completed"] = false, ["status"] = "task.partial", ["error"] = "farmShiny.lineFault" };
+    }
+
     public IEnumerable<KeyValuePair<string, FlowRule>> Inputs()
     {
         if (Binding != null) yield return new(Target, Binding);
@@ -281,11 +288,16 @@ public sealed partial class Engine
             if (step.Confirm) Publish(progress with { Phase = "" });
             _log.Add("nav.workflow", $"{progress.Done + 1}/{progress.Total} · {pass.Round}/{pass.Repeat}");
             if (step.Count == 0) await Wait("task.wait", seconds);
-            else if (!await ExecuteQueue(queue, token, create, pass.Index, step.Count, progress, Record))
+            else
             {
-                if (!step.Skip) throw new DataError("task.failed");
-                Publish(progress with { Skipped = progress.Skipped + 1 });
-                _log.Add("wf.skipped");
+                var result = await ExecuteQueue(queue, token, create, pass.Index, step.Count, progress, Record);
+                step.FinalizeOutputs(env, result == QueueResult.UnresolvedLines);
+                if (result != QueueResult.Done)
+                {
+                    if (!step.Skip) throw new DataError("task.failed");
+                    Publish(progress with { Skipped = progress.Skipped + 1 });
+                    _log.Add("wf.skipped");
+                }
             }
             Publish(progress with { Done = progress.Done + 1 });
             if (step.Count > 0 && queue[pass.Index] is { Lines: not null } batch &&

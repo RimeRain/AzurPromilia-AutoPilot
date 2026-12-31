@@ -2128,6 +2128,7 @@
   "storage.defaultProfile": "国服资料",
   "storage.japaneseProfile": "日服资料",
   "storage.builtin": "内置",
+  "storage.communityPack": "社区包 {pack}（仅统计）",
   "storage.workshopPack": "工坊包 {pack}",
   "storage.pluginName": "{name}（{id}）",
   "storage.toolName": "{profile} · {pack} · {tool}",

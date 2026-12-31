@@ -60,6 +60,7 @@
     <Compile Include="../src/Plugins/ShinyFarm/StationCooldowns.cs" Link="StationCooldowns.cs" />
     <ProjectReference Include="../src/Core/Core.csproj"/>
     <Compile Include="../src/Core/ProgressKeys.cs" Link="ProgressKeys.cs"/>
+    <Compile Include="../src/Core/RoundFaults.cs" Link="RoundFaults.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ClientRules.cs" Link="ClientRules.cs"/>
     <Compile Include="../src/Plugins/JapaneseClient/RegionNavigation.cs" Link="RegionNavigation.cs"/>
     <Compile Include="../src/Plugins/JapaneseClient/ChestRecognition.cs" Link="ChestRecognition.cs"/>

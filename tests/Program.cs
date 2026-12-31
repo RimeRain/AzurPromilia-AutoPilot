@@ -19,6 +19,7 @@ internal static partial class Program
 
     public static void Main()
     {
+        RoundFaultChecks();
         CommunityChecks();
         ExplorationArchiveChecks();
         ExternalRunChecks();

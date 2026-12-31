@@ -459,13 +459,16 @@ function useStorageUsage() {
   }, [revision])
   const tools = (usage?.toolData ?? []).map(data => {
     const { japanese, pack, tool } = data
-    const plugin = home?.plugins.find(p => p.id === tool)
+    const source = data.source ?? (pack ? 'workshop' : 'builtin')
+    const plugin = source === 'builtin' && home?.plugins.find(p => p.id === tool)
     const name = t('storage.toolName', {
       profile: t(japanese ? 'storage.japaneseProfile' : 'storage.defaultProfile'),
-      pack: pack ? t('storage.workshopPack', { pack }) : t('storage.builtin'),
+      pack: source === 'builtin' ? t('storage.builtin')
+        : t(source === 'community' ? 'storage.communityPack' : 'storage.workshopPack', { pack }),
       tool: plugin ? t('storage.pluginName', { name: t(plugin.nameKey), id: tool }) : tool,
     })
-    return { key: JSON.stringify([japanese, pack, tool]), name, target: { japanese, pack, tool }, data }
+    const target = source === 'community' ? undefined : { japanese, source, pack, tool }
+    return { key: JSON.stringify([japanese, source, pack, tool]), name, target, data }
   })
   return { usage, tools, loading, refresh: () => setRevision(n => n + 1) }
 }
@@ -541,11 +544,11 @@ function Storage({ settings, update }: SectionProps) {
   const [confirmed, setConfirmed] = useState(false)
   const [result, setResult] = useState('')
   const storage = useStorageUsage()
-  const cacheTools = storage.tools.filter(row => row.data.cacheFiles > 0)
+  const cacheTools = storage.tools.filter(row => row.target && row.data.cacheFiles > 0)
   const selected = cacheTools.find(row => row.key === selection)
   const scope = storageScopes.find(key => key === selection) ?? 'toolCache'
   const query: Commands['previewStorage'][0] | undefined = scope === 'toolCache'
-    ? selected && { scope, days, ...selected.target } : { scope, days }
+    ? selected?.target && { scope, days, ...selected.target } : { scope, days }
   const history = preview?.history
   const hasItems = history ? history.runs + history.batches + history.discoveries > 0 : !!preview?.count
   const close = () => { setPreview(undefined); setConfirmed(false) }

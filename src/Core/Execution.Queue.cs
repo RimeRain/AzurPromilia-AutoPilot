@@ -2,16 +2,18 @@ namespace Apap.Core;
 
 public sealed partial class Engine
 {
-    private async Task<bool> ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
+    private enum QueueResult { Done, Failed, UnresolvedLines }
+
+    private async Task<QueueResult> ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
         int first = 0, int? count = null, FlowProgress? flow = null, Action<ModuleLog, bool>? report = null)
     {
         int? end = first + count;
         while (true)
         {
             var started = DateTimeOffset.UtcNow;
-            var (done, restart) = await ExecuteBatch(GameDay.Of(started), jobs, lifetime, create,
+            var (result, restart) = await ExecuteBatch(GameDay.Of(started), jobs, lifetime, create,
                 first, count, flow, report).ConfigureAwait(false);
-            if (restart == null) return done;
+            if (restart == null) return result;
             // ExecuteBatch has released the input lease and closed the prior journal batch.
             // A rollover is not a route failure. Reload resume marks and reset rounds/retries.
             first = restart.Value;
