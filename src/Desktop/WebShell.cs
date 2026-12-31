@@ -27,6 +27,7 @@ internal sealed partial class Shell
     {
         if (_remote == null) return;
         Interlocked.Increment(ref _pauseSequence);
+        _remote.PauseClientClose();
         EpochChanged();
     }
 
@@ -379,8 +380,10 @@ internal sealed partial class Shell
                 await _controller.WaitForView(cancel);
                 if (stops != TargetedStops(command) || pause != Volatile.Read(ref _pauseSequence) || epoch != _remote!.Epoch)
                     throw new DataError("error.cancelled");
+                if (command is "start" or "resume" or "communityRun") _remote.AllowClientClose();
             }
-            string reply = await _remote!.Ask("invoke", new { id, command, body, file }, 600, epoch);
+            int seconds = command is "start" or "explore" or "codexScanStart" or "codexFarmStart" ? 660 : 600;
+            string reply = await _remote!.Ask("invoke", new { id, command, body, file }, seconds, epoch);
             if (command != "copyScreenshot") return reply;
             using var doc = JsonDocument.Parse(reply);
             if (!doc.RootElement.GetProperty("ok").GetBoolean()) return reply;

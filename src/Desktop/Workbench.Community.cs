@@ -71,7 +71,8 @@ internal sealed partial class Workbench
         catch (DataError) { return null; } // Removed or incompatible target.
     }
 
-    private void StartCommunity(CommunityLaunch launch, Job[] queue, Func<Job, IActivity> create, string locale)
+    private void StartCommunity(CommunityLaunch launch, Job[] queue, Func<Job, IActivity> create, string locale,
+        Func<RunContext, CancellationToken, Task?>? prepare)
     {
         var offer = launch.Offer;
         var receipt = new CommunityReceipt(offer);
@@ -80,7 +81,7 @@ internal sealed partial class Workbench
             receipt.Finish(before, through, early);
             if (offer.Op == "task.patrol") ReportPatrol(before, through, early);
         }
-        _engine.Start(queue, create, gameLocale: locale, ended: Ended, queueReport: receipt.Report);
+        _engine.Start(queue, create, gameLocale: locale, ended: Ended, queueReport: receipt.Report, prepareDevice: prepare);
         _communityResults.RemoveAll(r => r.Matches(offer.Package, offer.Entry, offer.Node) ||
             Environment.TickCount64 - r.Ended > 3600000);
         if (offer.Package.Item.Capabilities.Contains("task.read")) _communityResults.Add(receipt);

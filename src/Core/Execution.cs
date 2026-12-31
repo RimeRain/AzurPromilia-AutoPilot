@@ -281,7 +281,7 @@ public sealed partial class Engine : IAsyncDisposable
     // Build and release activities off the UI thread. The next queue cannot overtake a retiring decision.
     public void Start(Job[] jobs, Func<Job, IActivity> create, Workflow? workflow = null, Action? shutdown = null,
         string? gameLocale = null, Func<Job[]>? dueVisits = null, Action<long, long, bool>? ended = null,
-        Action<ModuleLog, bool>? queueReport = null)
+        Action<ModuleLog, bool>? queueReport = null, Func<RunContext, CancellationToken, Task?>? prepareDevice = null)
     {
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         FlowProgress? progress = workflow == null ? null :
@@ -297,6 +297,7 @@ public sealed partial class Engine : IAsyncDisposable
             _jobs = jobs.Select(j => j with { Rounds = j.Rounds == 0 ? 0 : Math.Clamp(j.Rounds, 1, 999) }).ToArray();
             _gameLocale = gameLocale;
             _dueVisits = dueVisits;
+            _prepareDevice = prepareDevice;
             _index = 0;
             _upcoming = [];
             _flow = progress;
@@ -492,6 +493,7 @@ public sealed partial class Engine : IAsyncDisposable
                             {
                                 Plugin = job.Plugin, MapId = job.Plan?.MapId ?? "", WasPaused = _state == RunState.Paused,
                                 LastInBatch = round == leader.Rounds && index == pending[^1],
+                                PrepareDevice = _prepareDevice,
                                 AttemptDetail = $"route={job.RouteId} round={round} retry={retry}" +
                                     (job.SourcePack is { } pack ? $" pack={pack.Id} version={pack.Version}" : "")
                             };
@@ -709,6 +711,11 @@ public sealed partial class Engine : IAsyncDisposable
                     reset = false;
                 }
                 int wait;
+                if (run.PrepareDevice?.Invoke(run, pulse) is { } preparing)
+                {
+                    await WaitForDeviceAsync(preparing, run, pulse).ConfigureAwait(false);
+                    continue;
+                }
                 await run.CheckInputAsync(RecoverInput, pulse).ConfigureAwait(false);
                 using (var frame = _acquire())
                 {
@@ -781,16 +788,5 @@ public sealed partial class Engine : IAsyncDisposable
                 await Task.Delay(350, lifetime).ConfigureAwait(false);
             }
         }
-    }
-    public async ValueTask DisposeAsync()
-    {
-        Task worker;
-        lock (_gate)
-        {
-            _closed = true;
-            StopLocked();
-            worker = _worker;
-        }
-        await worker.ConfigureAwait(false);
     }
 }

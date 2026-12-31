@@ -141,7 +141,9 @@ export type Settings = {
   ocrEngine: OcrEngine
   bindings: Record<string, string>
   developer: boolean
+  autoStartGame: boolean
   autoRestart: boolean
+  restartFrozenGame: boolean
   gameExe: string
   launcherExe: string
   sessionClean: boolean

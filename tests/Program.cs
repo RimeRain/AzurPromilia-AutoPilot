@@ -26,6 +26,7 @@ internal static partial class Program
         NotificationChecks();
         FarmRecordingChecks();
         PadChecks();
+        CheckGameStartPolicy();
         CheckPageRecovery();
         CheckCloudDelay();
         CheckCloudMotion();

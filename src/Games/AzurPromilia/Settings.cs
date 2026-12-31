@@ -16,7 +16,8 @@ public sealed record Settings(
     bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "", bool TravelSprint = false,
     bool SessionClean = true, CloudSettings? Cloud = null, bool SessionPads = false,
     bool PatrolDenoise = false, bool ChildPatrolDenoise = true,
-    bool DailyChestsCaptureViews = true, bool MaskUid = false)
+    bool DailyChestsCaptureViews = true, bool MaskUid = false,
+    bool AutoStartGame = false, bool RestartFrozenGame = false)
 {
     public bool UsePatrolDenoise(bool child) => child ? ChildPatrolDenoise : PatrolDenoise;
 
