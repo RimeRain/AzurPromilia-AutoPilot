@@ -454,6 +454,8 @@
   "session.cleanupFailed": "子会话清理出现异常，请检查 Windows 会话状态。",
   "session.event": "子会话",
   "session.clean": "子会话纯净模式",
+  "session.normalizePriority": "恢复子会话正常优先级",
+  "session.normalizePriorityHelp": "默认开启。下次启动子会话时，若 APAP 后端继承了「低于正常」的优先级，将其恢复为「正常」。关闭后保留系统分配的优先级。游戏进程优先级仍可单独设置。",
   "session.cleanHelp": "自动关闭已确认的搜狗壁纸组件启动错误，其他前台对话框仅在日志中提示。手动接管时暂停，不影响主桌面。",
   "session.cleanSent": "已向搜狗壁纸组件的启动错误弹窗发送关闭请求",
   "session.cleanUnknown": "子会话前台有未处理的对话框，请在预览中查看",

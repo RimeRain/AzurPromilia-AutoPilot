@@ -147,6 +147,7 @@ export type Settings = {
   gameExe: string
   launcherExe: string
   sessionClean: boolean
+  normalizeSessionPriority: boolean
   sessionPads?: boolean
   dailyChestsCaptureViews?: boolean
   catalogUrl: string
