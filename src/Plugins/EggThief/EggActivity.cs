@@ -29,7 +29,8 @@ public sealed partial class EggActivity : IActivity
     private readonly string _label;
     private int _index, _waypoint, _retries, _steps, _landings, _interactions;
     private bool _connect, _assigned, _jumped, _alternate, _closing;
-    private long _until, _deadline, _lastFrame = -1, _nextRead, _recheckStarted;
+    private long _until, _deadline, _lastFrame = -1, _nextRead;
+    private EggRecheck _recheck;
     private int _discontinuity, _turns, _scrolls, _hoverPulseMs;
     private bool _groundChecked, _walkIn, _facingTapped, _pendingBlindStep;
     private int _pickupFallbacks, _blindAttempts, _lastBlindStep, _lastBlindTurns;
@@ -277,27 +278,40 @@ public sealed partial class EggActivity : IActivity
         if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
         if (_game.Discontinuity != _discontinuity)
         {
-            // An unrecognized HUD already released all input. Only the airborne
-            // alignment stages can resume in place, with an entirely new set of fixes.
-            if (_stage is not (Stage.Center or Stage.Hover) || _game.Discontinuity != _discontinuity + 1 ||
-                run.Live.Status != "session.waitPage" || _recheckStarted != 0 && run.NowMs - _recheckStarted > 1500)
-                return Retry(run, "egg.interrupted");
-            if (_recheckStarted == 0)
+            // The reason can change without a second input release.
+            var reason = _game.InterruptionReason;
+            // Mine identification returns safe unknown frames directly. Keep recovery passive here.
+            if (checkMine && _recheck.SawBattle && scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger"))
             {
-                _recheckStarted = run.NowMs;
-                _fine = new(_atlas, true);
-                _hoverProgress.Reset();
-                run.Stage("egg.align", $"{Current.Id} {_stage} recheck=waitPage steps={_steps}");
+                reason = GameSession.UnknownReason(frame);
+                scene = null;
             }
-            if (scene == null) return StepResult.Continue;
-            if (scene is not { Page: "ap.world", Overlay: null, InCombat: false, Transition: false })
+            bool airborne = _stage is Stage.Center or Stage.Hover;
+            bool first = _recheck.Started == null;
+            if (reason == "session.battle" && !_recheck.SawBattle) _hint = _measured = null;
+            if (!_recheck.Accept(reason, airborne, _game.Discontinuity - _discontinuity, run.NowMs, scene?.Page == "ap.world"))
                 return Retry(run, "egg.interrupted");
-            // The minimap and flight indicator can reappear on different frames.
-            if (!scene.Flying || scene.MiniMap == null || !Usable(frame, run)) return StepResult.Continue;
+            if (first)
+            {
+                _fine = new(_atlas, airborne);
+                _hoverProgress.Reset();
+                _walking.Reset();
+                run.Stage("egg.align", $"{Current.Id} {_stage} recheck={reason} steps={_steps}");
+            }
+            if (scene != null && scene is not { Page: "ap.world", Overlay: null, InCombat: false, Transition: false })
+                return Retry(run, "egg.interrupted");
+            if (scene?.MiniMap == null || !Usable(frame, run) ||
+                (airborne ? !scene.Flying : scene.Mounted || scene.Flying))
+            {
+                _walking.Reset();
+                return StepResult.Continue;
+            }
+            // Keep the interruption active until Position confirms both unmounted samples.
+            if (_stage == Stage.Land) return await Position(frame, scene, run, cancel).ConfigureAwait(false);
             _discontinuity = _game.Discontinuity;
-            run.Stage("egg.align", $"{Current.Id} {_stage} recheck=world waitMs={run.NowMs - _recheckStarted}");
-            _recheckStarted = 0;
-            run.Status("egg.align");
+            run.Stage("egg.align", $"{Current.Id} {_stage} recheck=world waitMs={run.NowMs - _recheck.Started}");
+            _recheck = default;
+            run.Status(airborne ? "egg.align" : "egg.search");
         }
         if (scene is not { Page: "ap.world", Overlay: null, InCombat: false } || !Usable(frame, run))
         {
@@ -354,7 +368,7 @@ public sealed partial class EggActivity : IActivity
         _fine = new(_atlas, stage != Stage.Ground, justLanded: stage == Stage.Ground);
         _hoverProgress.Reset();
         _hoverPulseMs = 0;
-        _recheckStarted = 0;
+        _recheck = default;
         _discontinuity = _game.Discontinuity;
         _stage = stage;
         _steps = _turns = 0;

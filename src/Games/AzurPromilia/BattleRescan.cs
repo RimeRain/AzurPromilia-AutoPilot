@@ -227,7 +227,7 @@ public sealed partial class GameSession
         if (since == null && _walkingLock.Pending)
         {
             run.Release();
-            if (CheckFarmDirection || limit.HasValue) Discontinuity++;
+            if (CheckFarmDirection || limit.HasValue) BreakContinuity();
         }
         switch (decision)
         {

@@ -183,6 +183,8 @@ public sealed partial class GameSession : IDisposable
         return _mapResult;
     }
     public int Discontinuity { get; private set; }
+    // Keep the last interruption through reacquisition; activity status can change independently.
+    public string? InterruptionReason { get; private set; }
     internal bool CombatViewMissing { get; private set; }
     public string? BlockedReason { get; private set; }
     // The observation owns the frame; asynchronous consumers must retain it.
@@ -276,6 +278,12 @@ public sealed partial class GameSession : IDisposable
         BlockedReason = null;
         _disengaged = _recovering = false;
         Navigation.Reset();
+        BreakContinuity();
+    }
+
+    private void BreakContinuity()
+    {
+        InterruptionReason = null;
         Discontinuity++;
     }
 
@@ -341,9 +349,10 @@ public sealed partial class GameSession : IDisposable
         {
             run.Release();
             Spatial.Reset();
-            Discontinuity++;
+            BreakContinuity();
             _disengaged = true;
         }
+        InterruptionReason = reason;
         // A hard interruption can follow a brief unknown page while already disengaged.
         if (!frozen) CloudDelay?.Reset();
         run.Update(run.Live with { Status = reason, Pose = null, Spatial = null, HeadingDeg = null, CameraDeg = null,
@@ -460,7 +469,7 @@ public sealed partial class GameSession : IDisposable
             Navigation.Reset();
             _missingSince = 0;
             CloudDelay?.Reset();
-            Discontinuity++;
+            BreakContinuity();
         }
         if (position?.Teleport?.Expired(run.NowMs) == true)
         {
@@ -692,13 +701,15 @@ public sealed partial class GameSession : IDisposable
         return scene;
     }
 
+    public static string UnknownReason(Frame frame) => PageRecovery.Black(frame) ? "session.waitBlack" : "session.waitPage";
+
     private void Obstruction(Scene scene, RunContext run, Frame frame, bool briefUnknown)
     {
         string top = scene.Overlay ?? scene.Page;
         bool unknown = scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger");
-        bool black = unknown && PageRecovery.Black(frame);
-        Interrupt(run, black ? "session.waitBlack" : unknown ? "session.waitPage" : "session.obscured",
-            frozen: briefUnknown && !black);
+        string reason = unknown ? UnknownReason(frame) : "session.obscured";
+        bool black = reason == "session.waitBlack";
+        Interrupt(run, reason, frozen: briefUnknown && !black);
         var recovery = _pageRecovery;
         if (recovery.BeginBlock(top, run.NowMs) && _fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
         // Dangerous prompts never share the generic confirmation or blank-area action.

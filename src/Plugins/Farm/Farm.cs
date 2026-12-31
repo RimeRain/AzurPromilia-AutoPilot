@@ -255,7 +255,8 @@ public sealed class Farm : IActivity
             if (returning && arrival is Arrival.Skip or Arrival.Unavailable)
             {
                 _returnUntil = null;
-                return run.Unavailable("nav.gap");
+                // Returning uses a mandatory local stop. GroundTravel has recorded the cause for both outcomes.
+                return StepResult.Unavailable;
             }
             if (_game.WatchingStation && (arrival == Arrival.Approaching || Sweeping) && _travel.Measured is {} location)
             {

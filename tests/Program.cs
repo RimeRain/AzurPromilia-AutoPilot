@@ -60,6 +60,7 @@ internal static partial class Program
         Check(TextMatch.Accepts(ChineseText.Simplify("世界 地圖"), ["世界地图"], exact: true) &&
             !TextMatch.Accepts(ChineseText.Simplify("已領取"), ["领取"], ["已领取"]), "traditional OCR exact and excluded terms");
         DailyChestsLogic();
+        ChestReliability();
         ChestPerceptionAndFlightChecks();
         MotionChecks();
         TerrainChecks();

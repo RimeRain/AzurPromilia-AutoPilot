@@ -2,6 +2,22 @@ using Apap.Core;
 
 namespace Apap.Plugins.DailyChests;
 
+internal enum ChestEnd { Normal, Blocked, RequiredStepFailed }
+
+internal readonly record struct ChestProgress(int Completed, int Skipped, bool TouchdownPending = false)
+{
+    internal int Processed => Completed + Skipped;
+
+    internal (StepResult Result, int Processed, int? Skipped) Summarize(ChestEnd end)
+    {
+        if (end == ChestEnd.RequiredStepFailed || end == ChestEnd.Blocked && (TouchdownPending || Completed == 0))
+            return (StepResult.Unavailable, Processed, null);
+        if (end == ChestEnd.Normal && Skipped == 0)
+            return (StepResult.Done, Processed, 0);
+        return (Completed > 0 ? StepResult.Partial : StepResult.Unavailable, Processed, Skipped);
+    }
+}
+
 public enum ChestPhase
 {
     Scan,
