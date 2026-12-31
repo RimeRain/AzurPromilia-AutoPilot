@@ -204,6 +204,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _log.OnAdded += ObserveSpecialAlert;
         StartQuickCaptureWriter();
         _chestViewWriter = Task.Run(WriteChestViewsAsync);
+        LoadCommunityLayers();
         LoadOverlay();
         ExpirePatrolHistory();
         _recordCleanup = Task.WhenAll(
@@ -568,6 +569,12 @@ internal sealed partial class Workbench : IAsyncDisposable
         for (int i = 0; i < jobs.Length; i++)
         {
             var job = jobs[i];
+            // Idle visits were checked individually before waking the device.
+            if (job.Community != null && !revisit)
+            {
+                if (workflow == null) throw new DataError("community.permission");
+                jobs[i] = job = VerifyCommunityPlan(job);
+            }
             ValidateJob(job);
             if (workflow != null && job.Loop) throw new DataError("error.job");
             try
@@ -619,6 +626,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             bool egg = job.Plugin == EggActivity.Spec.Id;
             bool dailyChests = job.Plugin == DailyChestsActivity.Spec.Id;
             if (job.StartError is { } error) throw error;
+            if (job.Community != null) VerifyCommunityPlan(job);
             if (job.Plugin == FarmBatch.Spec.Id)
             {
                 Route[] lines = [.. job.Lines!.Select(id => BattlePlan.Apply(MixedRoute.Upgrade(routes[id]), job.FarmSettings))];
@@ -681,7 +689,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                     return activity;
                 }
                 if (job.Home is { } home && job.Building == 0 && job.Category != "immediate")
-                    lock (_control) _homeAlarm.ApplyOptions(generation, home);
+                    lock (_control) _homeAlarm.ApplyOptions(generation, home, job.Community);
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],
@@ -714,22 +722,12 @@ internal sealed partial class Workbench : IAsyncDisposable
             else UnbindIdle();
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _patrolRoutes = routes;
-            Job[] DueVisits()
-            {
-                lock (_control)
-                {
-                    if (_closed || _homeSuspended || _interactive || Environment.TickCount64 < _nextHomeProbe) return [];
-                    var due = _homeAlarm.DueGroup(DateTimeOffset.UtcNow, generation);
-                    if (due.Length > 0) _nextHomeProbe = Environment.TickCount64 + 15000;
-                    return due;
-                }
-            }
             if (workflow?.Shutdown > 0) _homeAlarm.Cancel();
             generation = _homeAlarm.NewRun();
             var prepare = PrepareGame(settings, assets, revisit ? null : PrepareMainDesktop);
             if (community != null) StartCommunity(community, queue, Create, settings.GameLocale, prepare);
             else _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
-                workflow?.Shutdown > 0 ? null : DueVisits, ReportPatrol,
+                workflow?.Shutdown > 0 ? null : () => DueHomeVisits(generation), ReportPatrol,
                 prepareDevice: prepare);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");

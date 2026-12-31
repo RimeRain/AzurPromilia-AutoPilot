@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Apap.Core;
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.Home;
@@ -6,8 +7,74 @@ namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static void CommunityVisitChecks(DateTimeOffset now)
+    {
+        var first = new CommunityBinding("local", "nest", "1.0.0", new string('a', 64), "hatch", new string('b', 32));
+        var second = first with { Grant = new string('c', 32) };
+        var options = new HomeOptions(["hatch"], false, false, [], [], [], [], ["hatch"]);
+        var native = new Job("home", Home: options);
+        var a = native with { Community = first };
+        var b = native with { Community = second };
+        var alarm = new HomeAlarm();
+        long run = alarm.NewRun();
+        foreach (var job in new[] { a, native, b })
+            alarm.Schedule(run, new("hatch", 1, now, job, false));
+        alarm.Schedule(run, new("hatch", 2, now, a, false));
+        alarm.Schedule(run, new("hatch", 3, now, native, false));
+        alarm.Schedule(run, new("hatch", 4, now, b, false));
+        Check(alarm.DueGroup(now, run) is
+            [{ Community: var x, VisitNests: [1, 2] }, { Community: null, VisitNests: [1, 3] },
+             { Community: var y, VisitNests: [1, 4] }] && x == first && y == second,
+            "only merge nests within one grant, including overlapping native buildings");
+
+        var saved = JsonSerializer.SerializeToUtf8Bytes(alarm.Visits, JsonFile.Options);
+        var stored = JsonSerializer.Deserialize<HomeVisit[]>(saved, JsonFile.Options)!;
+        var off = options with { RepeatModules = [] };
+        alarm.Schedule(run, new("hatch", 1, default, a, false));
+        Check(alarm.Visits.Count(v => v.Number == 1) == 2, "empty nest clears only its reporting grant");
+        alarm.ApplyOptions(run, off, second);
+        Check(alarm.Visits.Length == 3 && alarm.Visits.All(v => v.Job.Community != second),
+            "community options leave native and sibling grants intact");
+        alarm.ApplyOptions(run, off);
+        Check(alarm.Visits is [{ Number: 2, Job.Community: var owner }] && owner == first,
+            "native options leave community visits intact");
+
+        bool Allowed(Job j) => j.Community == second;
+        alarm.Restore(stored);
+        long next = alarm.NewRun();
+        var snapshot = alarm.Visits;
+        int checks = 0;
+        var kept = HomeAlarm.ApprovedVisits(snapshot, job => { checks++; return Allowed(job); });
+        Check(checks == 2, "check each grant once without looking up native jobs");
+        Check(alarm.TryPrune(next, snapshot, kept) && kept.Length == 4, "revocation preserves native and approved visits");
+        alarm.Schedule(run, new("hatch", 1, now, a, false));
+        alarm.ApplyOptions(run, off, second);
+        Check(alarm.Visits == kept && alarm.DueGroup(now, run).Length == 0, "old worker cannot restore a revoked visit");
+        alarm.Schedule(next, new("hatch", 1, now.AddHours(1), b, false));
+        Check(!alarm.TryPrune(next, kept, kept) && alarm.Visits[^1].At == now.AddHours(1),
+            "stale approval results cannot overwrite a rearmed timer");
+        snapshot = alarm.Visits;
+        alarm.Cancel();
+        Check(!alarm.TryPrune(next, snapshot, snapshot) && alarm.Due == null, "stop wins over approval checks");
+        alarm.Restore(HomeAlarm.ApprovedVisits(stored, Allowed));
+        Check(alarm.DueGroup(now, alarm.Generation) is
+            [{ Community: null, VisitNests: [1, 3] }, { Community: var restored, VisitNests: [1, 4] }] && restored == second,
+            "restoring an older index cannot revive a revoked grant");
+
+        var mill = native with { Home = options with { Modules = ["mill"], RepeatModules = ["mill"] } };
+        var production = first with { Plan = "mill", Grant = new string('d', 32) };
+        alarm.Cancel();
+        long millRun = alarm.NewRun();
+        alarm.Schedule(millRun, new("mill", 7, now, mill, false));
+        alarm.Schedule(millRun, new("mill", 7, now, mill with { Community = production, Quantity = 12 }, false));
+        Check(alarm.DueGroup(now, millRun) is [{ Community: null, Quantity: 1 },
+            { Community: var grant, Quantity: 12, VisitNests: null }] && grant == production,
+            "native and granted mill orders keep separate quantities on the same building");
+    }
+
     private static void HomeQueueChecks(DateTimeOffset now, Job job)
     {
+        CommunityVisitChecks(now);
         var alarm = new HomeAlarm();
         foreach (int minute in new[] { 0, 6, 11, 17 })
             alarm.Schedule(0, new("craft", minute + 1, now.AddMinutes(minute), job, false));
