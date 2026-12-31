@@ -481,14 +481,32 @@ internal static class FarmGuard
         misses == 8 && elapsed < 1800 && !inMap && !fighting && advancing && fixAgeMs is >= 0 and < 1800;
 }
 
+internal enum CombatDecision { Continue, Review, SkipLine }
+
 /// <summary>Time a continuous loss of combat observations, never a key press.</summary>
 internal sealed class CombatGap
 {
-    private long? _start;
+    private long? _start, _focusLost;
     private long _spent;
     public long MissingMs(long now) => _spent + Math.Max(0, now - (_start ?? now));
-    public void Restart() => (_start, _spent) = (null, 0);
+    public void Restart() => (_start, _spent, _focusLost) = (null, 0, null);
+    public long FocusDelay(long now, bool waiting)
+    {
+        if (waiting) _focusLost ??= now;
+        if (waiting || _focusLost is not long since) return 0;
+        _focusLost = null;
+        long delay = Math.Max(0, now - since);
+        _start += delay;
+        return delay;
+    }
     public bool Active => _start.HasValue;
+    public CombatDecision Decide(long now, bool timedOut, bool worldVisible)
+    {
+        if (_focusLost.HasValue) return CombatDecision.Continue;
+        if (Active && Expired(now)) return CombatDecision.Review;
+        if (!timedOut) return CombatDecision.Continue;
+        return worldVisible && !Active ? CombatDecision.SkipLine : CombatDecision.Review;
+    }
     public bool Expired(long now)
     {
         _start ??= now;

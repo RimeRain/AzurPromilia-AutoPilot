@@ -297,7 +297,13 @@ public sealed partial class GameSession
             if (decision == SweepDecision.Frozen)
             {
                 run.Release();
-                BattleError = "farmShiny.reviewHud";
+                if (FarmScan != null && !FarmEngine.CanLeaveCombat(scene))
+                {
+                    run.Status("farmShiny.reviewHud");
+                    run.RequestReview();
+                    return true;
+                }
+                BattleError = FarmScan != null ? "farmShiny.searchFrozen" : "farmShiny.reviewHud";
                 return true;
             }
             if (decision == SweepDecision.Empty)

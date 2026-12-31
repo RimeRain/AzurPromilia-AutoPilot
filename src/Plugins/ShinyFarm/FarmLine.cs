@@ -36,6 +36,7 @@ internal sealed class FarmLine : IActivity
     public bool FindSaved { get; private set; }
     public bool RetryFromStart { get; private set; }
     public bool FlightFailed { get; private set; }
+    public bool CombatStalled => _engine?.CombatStalled == true || _game.BattleError is "farmShiny.searchFrozen" or "farm.timeout";
     public int SkipStations => _mixed?.VisitedThrough ?? Reached;
     public string? PartialReason => _mixed is { UnverifiedBosses: > 0 } ? "farm.bossUnconfirmed"
         : _mixed is { Skipped: > 0 } ? "nav.gap" : null;

@@ -469,23 +469,7 @@ internal static partial class Program
         Check(Probe(7999) == LockAction.Wait && Probe(8000) == LockAction.Probe &&
             Probe(9999) == LockAction.Wait && Probe(10000) == LockAction.Probe,
             "Interrupted observation shifts both remaining probes");
-        var gap = new CombatGap();
-        Check(!gap.Expired(100) && !gap.Expired(1874) && gap.Reset(3000) == 2900,
-            "a 1774 ms cinematic must not exhaust the combat observation budget");
-        Check(!gap.Active && !gap.Expired(8000) && !gap.Expired(13999) && gap.Expired(14000),
-            "a continuous six-second loss requires review");
-        gap.Restart();
-        Check(!gap.Expired(90000) && gap.MissingMs(90000) == 0, "resume starts a fresh observation window");
-        for (int i = 0; i < 3; i++)
-        {
-            long start = 90000 + i * 6000;
-            Check(!gap.Expired(start) && !gap.Expired(start + 5000) && gap.Reset(start + 5000) == 5000,
-                "normal animations credit only the current missing interval");
-        }
-        Check(!gap.Expired(108000) && !gap.Expired(112999) && gap.Expired(113000),
-            "short HUD recoveries cannot extend combat indefinitely");
-        gap.Restart();
-        Check(!gap.Active && gap.MissingMs(200000) == 0, "a new encounter does not inherit previous losses");
+        CheckFarmObservation();
         Check(FarmGuard.Target(false, true, 8, 1199) == TargetState.Wait &&
             FarmGuard.Target(false, true, 8, 1200) == TargetState.Rescan,
             "lingering combo without a visible target requires a scan, not a kill or a chase");

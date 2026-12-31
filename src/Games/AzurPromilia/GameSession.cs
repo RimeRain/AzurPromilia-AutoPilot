@@ -186,6 +186,7 @@ public sealed partial class GameSession : IDisposable
     // Keep the last interruption through reacquisition; activity status can change independently.
     public string? InterruptionReason { get; private set; }
     internal bool CombatViewMissing { get; private set; }
+    internal bool WaitingForFocus => _lostFocus;
     public string? BlockedReason { get; private set; }
     // The observation owns the frame; asynchronous consumers must retain it.
     public Action<RunContext, Frame>? OnBlockedFrame { get; init; }
