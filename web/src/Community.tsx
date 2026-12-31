@@ -1,28 +1,49 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileArchive, RefreshCw, Copy, Play, Square, ShieldCheck } from 'lucide-react'
+import type { Job } from './model'
+import { useWorkspace } from './workspace'
 import { request } from './bridge'
 import { Dialog, report } from './ui'
 import { mapName, t } from './text'
-import { defaults, initialPresets, validArgs, observationPlan, type Action, type Args, type Outcome, copyDraft, initialPanel, type CommunityItem, type CommunityList,
-  type CommunityStart, type CommunityPanel, type CommunityRow, type CommunityState } from './communityModel'
+import { authorizedJob, defaults, initialPresets, validArgs, observationPlan, type Action, type Args, type Outcome, copyDraft, initialPanel, type CommunityItem, type CommunityList,
+  type CommunityPlan, type CommunityStart, type CommunityPanel, type CommunityRow, type CommunityState } from './communityModel'
 import { CodexBlock, Dashboard } from './CommunityDashboard'
 import { invalidField, type DashboardState } from './communityDashboardModel'
 
 function key(row: CommunityRow) { return { source: row.source, digest: row.item.digest } }
+
+function permission(item: CommunityItem, cap: string) {
+  const task = ['task.patrol', 'task.daily', 'task.mail'].includes(cap)
+  return t((task && item.capabilities.includes('workflow.add') ? 'community.planAccess.' : 'community.') + cap)
+}
 
 function Info({ item }: { item: CommunityItem }) {
   return <div className="community-info">
     <h3>{item.title} <small>v{item.version}</small></h3>
     <p>{item.description}</p>
     <small>{item.author} · {item.id} · {t('community.minimum', { version: item.minHost })}</small>
-    <div className="community-caps">{!item.capabilities.length && <span>{t('community.noAccess')}</span>}{item.capabilities.map(cap => <span key={cap}>{t('community.' + cap)}</span>)}</div>
+    <div className="community-caps">{!item.capabilities.length && <span>{t('community.noAccess')}</span>}{item.capabilities.map(cap => <span key={cap}>{permission(item, cap)}</span>)}</div>
   </div>
+}
+
+function PlanDetails({ plan }: { plan: CommunityPlan }) {
+  if (plan.op === 'task.patrol') return <small>{t('community.planRoute', {
+    map: mapName(plan.mapId), route: plan.routeId,
+  })}</small>
+  if (plan.op !== 'task.home') return <small>{t('community.planReward', { name: t(plan.op) })}</small>
+  return <>
+    <small>{t('task.home')} · {t('hub.' + plan.module)} · {plan.module === 'mill'
+      ? t('community.planRecipe', { recipe: t('recipe.' + plan.recipe), quantity: plan.quantity })
+      : t('community.planHatch')}</small>
+    <small>{t(plan.revisit ? 'community.planRevisit' : 'community.planOnce')}</small>
+  </>
 }
 
 type TaskProps = { start?: (job: CommunityStart) => Promise<void>; disabled?: string[]; locked?: boolean }
 
-export function Panel({ panel, row, close, preview = false, calculate, start, disabled = [], locked }: TaskProps & {
+export function Panel({ panel, row, close, preview = false, calculate, workflow, start, disabled = [], locked }: TaskProps & {
   panel: CommunityPanel; row: CommunityRow; close: () => void; preview?: boolean
+  workflow?: { name: string; enqueue: (jobs: Job[]) => boolean }
   calculate?: (action: Action, args: Args) => Outcome
 }) {
   const { actions, view } = panel.program
@@ -30,7 +51,11 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
   const initial = useRef(state)
   const [draft, pick] = useState(0)
   const [entry, choose] = useState(Object.keys(actions)[0])
-  const [inView, toggle] = useState(Boolean(view))
+  const plans = panel.program.plans ?? []
+  const [section, switchTo] = useState(view ? 'view' : entry ? 'action' : 'plans')
+  const inView = section === 'view'
+  const inAction = section === 'action'
+  const [confirming, confirmPlan] = useState<string>()
   const [sets, change] = useState(() => initialPresets(panel))
   const [selected, select] = useState(0)
   const [revision, revise] = useState(panel.presetRevision ?? '')
@@ -50,7 +75,7 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
   const issue = dashboard?.tabs.flatMap(tab => tab.blocks.filter(b => invalidField(b, board[b.key]))
     .map(block => ({ tab: tab.label, label: block.label })))[0]
   const applyLayers = dashboard?.layers.length && !preview
-  const stale = dashboard && !savedPanel && panel.state != null && initial.current !== panel.state
+  const stale = !savedPanel && panel.state != null && initial.current !== panel.state
   const dirty = dashboard && state !== (savedPanel ?? initial.current)
 
   const action = actions[entry]
@@ -110,7 +135,16 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
     try { await start({ communityTask: token, kind }) }
     finally { wait(false) }
   }
-  const canPreview = !inView && !readsScene && !readsTask && !offersTask && calculate
+  async function appendPlan(plan: CommunityPlan) {
+    if (preview || !workflow || busy || locked || confirming !== plan.id) return
+    wait(true)
+    try {
+      const data = await request('community', { action: 'authorizePlan', ...key(row), plan: plan.id })
+      workflow.enqueue([authorizedJob(data, row, plan.id)])
+    } catch (error) { report(error) }
+    finally { confirmPlan(undefined); wait(false) }
+  }
+  const canPreview = inAction && !readsScene && !readsTask && !offersTask && calculate
   return <Dialog className="community-panel" title={row.item.title} close={close} busy={busy} focusBody footer={<>
     {busy && observing.current ? <button className="button" onClick={() => void request('communityCancel').catch(report)}>
       <Square size={14}/>{t('community.stop')}</button> : <>
@@ -119,22 +153,47 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
           {t(stale ? 'community.staleCodex' : 'community.unsaved')}</small>}
       {preview ? <small>{t(canPreview ? 'community.tryHint' : 'community.preview')}</small> :
         <button className="button" disabled={busy} onClick={close}>{t('common.close')}</button>}
-      {!inView && presets && !preview && <button className="button" onClick={() => submit(true)} disabled={busy || invalidSets || saved}>
+      {inAction && presets && !preview && <button className="button" onClick={() => submit(true)} disabled={busy || invalidSets || saved}>
         {t(saved ? 'community.saved' : 'community.saveSets')}</button>}
-      <button className="button primary" disabled={busy || locked || (preview && !canPreview) || (inView ? Boolean(issue) || savedPanel === state : invalid)}
+      {section !== 'plans' && <button className="button primary" disabled={busy || locked || (preview && !canPreview) || (inView ? Boolean(issue) || savedPanel === state : invalid)}
         onClick={() => submit()}>{inView ? t(busy ? 'community.saving' : savedPanel === state ? 'community.panelSaved' :
           applyLayers ? 'community.saveApply' : 'community.save') :
-        <><Play size={14}/>{t(offersTask ? 'community.prepare' : readsTask ? 'community.reviewTask' : readsScene ? 'community.run' : 'community.calculate')}</>}</button></>}
+        <><Play size={14}/>{t(offersTask ? 'community.prepare' : readsTask ? 'community.reviewTask' : readsScene ? 'community.run' : 'community.calculate')}</>}</button>}</>}
   </>}>
-    {(Object.keys(actions).length > 1 || (view && action)) && <div className="community-options">
-      {view && <button aria-pressed={inView} disabled={busy} onClick={() => toggle(true)}>{t('community.panel')}</button>}
+    {(Object.keys(actions).length + Number(Boolean(view)) + Number(plans.length > 0) > 1) && <div className="community-options">
+      {view && <button aria-pressed={inView} disabled={busy} onClick={() => { confirmPlan(undefined); switchTo('view') }}>{t('community.panel')}</button>}
+      {plans.length > 0 && <button aria-pressed={section === 'plans'} disabled={busy}
+        onClick={() => switchTo('plans')}>{t('community.plans')}</button>}
       {Object.entries(actions).map(([id, a]) =>
-        <button key={id} aria-pressed={!inView && id === entry} disabled={busy} onClick={() => {
-          toggle(false)
+        <button key={id} aria-pressed={inAction && id === entry} disabled={busy} onClick={() => {
+          confirmPlan(undefined)
+          switchTo('action')
           if (entry !== id) { choose(id); select(0); show(undefined) }
-        }}>{a.label}</button>)}
+        }}>{a.label ?? id}</button>)}
     </div>}
-    {!inView && <div className="stack">
+    {section === 'plans' && <div className="stack">
+      <h3>{t('community.plans')}</h3>
+      <small>{t(preview ? 'community.planPreview' : 'community.planHint')}</small>
+      {plans.map(plan => {
+        const kind = plan.op.slice('task.'.length)
+        const unavailable = disabled.includes(kind)
+        return <section className="community-scenes" key={plan.id}>
+          <strong>{plan.label}</strong>
+          <PlanDetails plan={plan}/>
+          {!preview && unavailable && <small>{t('community.rewardDisabled', { name: t(plan.op) })}</small>}
+          {!preview && !unavailable && workflow && (confirming === plan.id ? <>
+            <small>{t('community.planConfirm', { name: workflow.name })}</small>
+            <div>
+              <button className="button" disabled={busy} onClick={() => confirmPlan(undefined)}>{t('common.cancel')}</button>
+              <button className="button primary" disabled={busy || locked} onClick={() => void appendPlan(plan)}>
+                <ShieldCheck size={14}/>{t('community.planAdd')}</button>
+            </div>
+          </> : <button className="button" disabled={busy || locked}
+            onClick={() => confirmPlan(plan.id)}>{t('community.planReview')}</button>)}
+        </section>
+      })}
+    </div>}
+    {inAction && <div className="stack">
       {!view && Object.keys(actions).length === 1 && action.label && <h3>{action.label}</h3>}
       {presets && <div className="community-options">
         {profiles.map((_, i) => <button key={i} aria-pressed={selected === i} disabled={busy}
@@ -265,6 +324,8 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
 }
 
 export default function Community({ locked, start, disabled: disabledPlugins }: TaskProps & { locked: boolean }) {
+  const { enqueue, workflowLibrary: { data } } = useWorkspace()
+  const active = data.plans.find(plan => plan.id === data.selected)
   const [list, set] = useState<CommunityList>({ available: [], installed: [] })
   const [busy, wait] = useState(true)
   const [confirm, ask] = useState<{ row: CommunityRow; action: 'enable' | 'remove' }>()
@@ -275,13 +336,14 @@ export default function Community({ locked, start, disabled: disabledPlugins }: 
       .catch(report).finally(() => { if (current) wait(false) })
     return () => { current = false }
   }, [])
-  async function update(action: 'enable' | 'disable' | 'remove' | 'open' | 'download' | 'refresh' | 'import', row?: CommunityRow) {
+  async function update(action: 'enable' | 'disable' | 'remove' | 'open' | 'download' | 'refresh' | 'import', row?: CommunityRow, from?: CommunityRow) {
     wait(true)
     try {
-      const data = action === 'import' ? await request('importCommunity') :
+      const data = from && row ? await request('community', { action: 'applyLayerUpdate', ...key(from), targetDigest: row.item.digest }) :
+        action === 'import' ? await request('importCommunity') :
         await request('community', action === 'refresh' ? { action } : { action, ...key(row!) })
       if (data && 'program' in data) display({ row: row!, panel: data })
-      else if (data) set(data)
+      else if (data && 'installed' in data) set(data)
       ask(undefined)
     } catch (error) { report(error) }
     finally { wait(false) }
@@ -290,6 +352,9 @@ export default function Community({ locked, start, disabled: disabledPlugins }: 
   const previous = confirm?.action === 'enable' && list.installed.find(i =>
     i.enabled && i.source === confirm.row.source && i.item.id === confirm.row.item.id)
   const added = previous && confirm ? confirm.row.item.capabilities.filter(c => !previous.item.capabilities.includes(c)) : []
+  const layers = previous && confirm && !added.length && confirm.row.item.capabilities.includes('map.layer') &&
+    previous.item.capabilities.length === confirm.row.item.capabilities.length &&
+    previous.item.capabilities.every(c => ['map.layer', 'state.write', 'codex.read'].includes(c))
   const available = list.available.filter(item => !list.installed.some(i => i.source === 'hub' && i.item.digest === item.digest))
   return <section className="plugin-section stack community">
     <div className="caption"><h2>{t('community.title')}</h2>
@@ -318,15 +383,19 @@ export default function Community({ locked, start, disabled: disabledPlugins }: 
     </div>
     {confirm && <Dialog title={t('community.' + confirm.action)} close={() => ask(undefined)} busy={busy} footer={<>
       <button className="button" disabled={busy} onClick={() => ask(undefined)}>{t('common.cancel')}</button>
+      {layers && previous && <button className="button" disabled={disabled} onClick={() => update('enable', confirm.row, previous)}>
+        {t('community.applyLayerUpdate')}</button>}
       <button className="button primary" disabled={disabled} onClick={() => update(confirm.action, confirm.row)}>
         {confirm.action === 'enable' && <ShieldCheck size={15}/>}{t('community.' + confirm.action)}</button></>}>
       <div className="stack"><strong>{t('community.' + confirm.row.source)}</strong><Info item={confirm.row.item}/>
         {previous && <p>{t('community.switch', { old: previous.item.version, next: confirm.row.item.version })}</p>}
+        {layers && <p>{t('community.applyLayerUpdateHint')}</p>}
         {added.length > 0 && <strong className="danger">{t('community.additional', {
-          permissions: added.map(c => t('community.' + c)).join('、'),
+          permissions: added.map(c => permission(confirm.row.item, c)).join('、'),
         })}</strong>}
         <small className="community-hash">{confirm.row.item.digest}</small><p>{t('community.' + confirm.action + 'Hint')}</p></div>
     </Dialog>}
-    {open && <Panel key={open.row.source + open.row.item.digest} {...open} locked={locked} start={start} disabled={disabledPlugins} close={() => display(undefined)}/>}
+    {open && <Panel key={open.row.source + open.row.item.digest} {...open}
+      workflow={active && { name: active.name, enqueue }} locked={locked} start={start} disabled={disabledPlugins} close={() => display(undefined)}/>}
   </section>
 }

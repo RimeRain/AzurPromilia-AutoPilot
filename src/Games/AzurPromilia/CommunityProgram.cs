@@ -6,7 +6,8 @@ using static Apap.Core.CommunityArchive;
 namespace Apap.Games.AzurPromilia;
 
 // A manual program can request one built-in job. Only the host can start it after confirmation.
-public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, JsonElement> Actions, JsonElement? View, bool Presets = false, int SchemaVersion = 1)
+public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, JsonElement> Actions,
+    JsonElement? View, bool Presets = false, int SchemaVersion = 1, JsonElement[]? Plans = null)
 {
     internal static void Require(bool valid, string reason = "community.schema")
     {
@@ -32,6 +33,52 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
         return items;
     }
 
+    private static JsonElement[] ParsePlans(JsonElement items, HashSet<string> required)
+    {
+        Require(items.GetArrayLength() is >= 1 and <= 8);
+        required.Add("workflow.add");
+        var ids = new HashSet<string>();
+        foreach (var plan in items.EnumerateArray())
+        {
+            Require(plan.GetProperty("id").GetString() is { } id &&
+                Regex.IsMatch(id, @"^[a-z][a-z0-9_]{0,31}\z") && ids.Add(id));
+            Require(Label(plan.GetProperty("label").GetString()));
+            var op = plan.GetProperty("op").GetString();
+            switch (op)
+            {
+                case "task.daily":
+                case "task.mail":
+                    Exact(plan, "id", "label", "op");
+                    break;
+                case "task.patrol":
+                    Exact(plan, "id", "label", "op", "routeId", "mapId");
+                    Require(plan.GetProperty("mapId").GetString() is "sprout-valley" or "felis");
+                    Require(plan.GetProperty("routeId").GetString() is { } route &&
+                        Regex.IsMatch(route, @"^builtin-[a-f0-9]{12}\z"));
+                    break;
+                case "task.home":
+                    string[] fields = ["id", "label", "op", "module", "revisit"];
+                    var module = plan.GetProperty("module").GetString();
+                    if (module == "mill")
+                    {
+                        Exact(plan, [.. fields, "recipe", "quantity"]);
+                        Require(plan.GetProperty("recipe").GetInt32() is >= 0 and <= 6 &&
+                            plan.GetProperty("quantity").GetInt32() is >= 1 and <= 99);
+                    }
+                    else
+                    {
+                        Require(module == "hatch");
+                        Exact(plan, fields);
+                    }
+                    if (plan.GetProperty("revisit").GetBoolean()) required.Add("home.revisit");
+                    break;
+                default: throw new DataError("community.schema");
+            }
+            required.Add(op);
+        }
+        return [.. items.EnumerateArray()];
+    }
+
     public static CommunityProgram Parse(JsonElement p)
     {
         try
@@ -44,6 +91,13 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
             var keys = new List<string> { "schemaVersion", "capabilities" };
             bool presets = p.TryGetProperty("presets", out var option);
             var actions = new Dictionary<string, JsonElement>();
+            JsonElement[]? plans = null;
+            if (p.TryGetProperty("plans", out var items))
+            {
+                Require(schemaVersion == 2);
+                keys.Add("plans");
+                plans = ParsePlans(items, required);
+            }
             if (p.TryGetProperty("view", out var view))
             {
                 keys.Add("view");
@@ -86,7 +140,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
                 }
                 Require(actions.Count > 0);
             }
-            else if (view.ValueKind == JsonValueKind.Undefined)
+            else if (plans == null && view.ValueKind == JsonValueKind.Undefined)
             {
                 keys.AddRange(["entry", "nodes", "parameters", "outputs"]);
                 actions.Add("main", p);
@@ -94,7 +148,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
             Exact(p, [.. keys]);
             foreach (var action in actions.Values) ValidateAction(action, required, actions, schemaVersion);
             Require(required.SetEquals(caps), "community.permission");
-            return new(caps, actions, view.ValueKind == JsonValueKind.Undefined ? null : view, presets, schemaVersion);
+            return new(caps, actions, view.ValueKind == JsonValueKind.Undefined ? null : view, presets, schemaVersion, plans);
         }
         catch (Exception e) when (e is InvalidOperationException or FormatException or KeyNotFoundException or ArgumentException)
         { throw new DataError("community.schema", e); }

@@ -53,7 +53,7 @@ python community_pack.py check my-plan --json
 
 每层必填 `id`、`label`、`mapId`（`sprout-valley` 或 `felis`）、`mapVersion`（底图版本标签）、`color`（`#RRGGBB`）、`kind`、`points`。点用线路坐标 `[x,y]`，两轴均为 0–32768 的有限数。`pins`、`line`、`area` 分别至少 1、2、3 点，全部图层合计最多 4096 点。分支和断点拆层。
 
-用户勾选、保存后还需手动应用到地图增强。底图 ID、版本和边界匹配时才在小地图显示，内置任务优先。图层不会启动导航。示例点仅演示格式。离线用 [Schema](plugin.schema.json) 检查结构，再用 `check` 复核键和 ID 唯一性、点数总和、数值关系及权限。离线校验无法确认实际底图与点位。
+勾选后点击「保存并应用图层」，另行开启强化小地图。底图 ID、版本和边界匹配时才显示，内置任务优先。图层不会启动导航。示例点仅演示格式。离线用 [Schema](plugin.schema.json) 检查结构，再用 `check` 复核键和 ID 唯一性、点数总和、数值关系及权限。离线校验无法确认实际底图与点位。
 
 ## V2 手动动作增量
 

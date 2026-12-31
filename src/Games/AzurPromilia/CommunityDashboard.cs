@@ -123,7 +123,7 @@ public static class CommunityDashboard
     private static IEnumerable<JsonElement> Blocks(JsonElement view) =>
         view.GetProperty("tabs").EnumerateArray().SelectMany(tab => tab.GetProperty("blocks").EnumerateArray());
 
-    private static HashSet<string> Ids(JsonElement value, IReadOnlySet<string>? allowed)
+    public static HashSet<string> Ids(JsonElement value, IReadOnlySet<string>? allowed)
     {
         Require(value.ValueKind == JsonValueKind.Array);
         var seen = new HashSet<string>();
@@ -172,6 +172,18 @@ public static class CommunityDashboard
 
     private static HashSet<string> LayerIds(JsonElement view) =>
         view.GetProperty("layers").EnumerateArray().Select(l => l.GetProperty("id").GetString()!).ToHashSet();
+
+    public static bool MatchesAtlas(CommunityLayer layer, AtlasInfo atlas)
+    {
+        if (layer == null || layer.MapId != atlas.Id || layer.MapVersion != atlas.Version ||
+            layer.Points is not { Length: > 0 and <= 4096 } points) return false;
+        int minimum = layer.Kind switch { "pins" => 1, "line" => 2, "area" => 3, _ => int.MaxValue };
+        if (points.Length < minimum) return false;
+        foreach (var p in points)
+            if (p is not [>= 0 and <= 32768, >= 0 and <= 32768] || !atlas.Contains(new(p[0], p[1])))
+                return false;
+        return true;
+    }
 
     public static CommunityLayer[] Selected(JsonElement view, JsonElement state)
     {

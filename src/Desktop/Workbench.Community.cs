@@ -119,7 +119,7 @@ internal sealed partial class Workbench
             "importCommunity" => "import",
             _ => ReadString(body, "action") switch
             {
-                "list" or "refresh" or "download" or "enable" or "disable" or "remove" or "open" or "save" or "savePresets"
+                "list" or "refresh" or "download" or "enable" or "disable" or "remove" or "open" or "save" or "savePresets" or "authorizePlan" or "applyLayerUpdate"
                     => ReadString(body, "action"),
                 _ => throw new DataError("error.command")
             }
@@ -129,7 +129,7 @@ internal sealed partial class Workbench
         var shelf = new CommunityShelf(root);
         if (action == "list") return shelf.List();
         if (Automating) throw new DataError("settings.running");
-        if (action is "enable" or "disable" or "remove" or "refresh") _communityOffer = null;
+        if (action is "enable" or "disable" or "remove" or "refresh" or "applyLayerUpdate") _communityOffer = null;
         if (action == "refresh")
         {
             byte[] raw;
@@ -138,6 +138,7 @@ internal sealed partial class Workbench
             { throw new DataError("community.offline", error); }
             var catalog = JsonSerializer.Deserialize<CommunityCatalog>(raw, JsonFile.Options) ?? throw new DataError("community.schema");
             shelf.Refresh(catalog);
+            RevokeCommunityPlans(shelf);
             LoadCommunityLayers(shelf);
             _communityResults.RemoveAll(receipt => shelf.Blocked(receipt.Offer.Package));
             return shelf.List();
@@ -157,7 +158,7 @@ internal sealed partial class Workbench
             shelf.Install(hub ? "hub" : "local", item, bytes);
             return shelf.List();
         }
-        var row = shelf.Find(ReadString(body, "source"), ReadString(body, "digest"), action is "run" or "open" or "save" or "savePresets");
+        var row = shelf.Find(ReadString(body, "source"), ReadString(body, "digest"), action is not ("enable" or "remove" or "disable"));
         operation.PackId = row.Item.Id;
         operation.Version = row.Item.Version;
         if (action is "disable" or "remove")
@@ -167,7 +168,11 @@ internal sealed partial class Workbench
                 if (action == "remove") shelf.Remove(row);
                 else shelf.Select(row, false);
             }
-            finally { if (row.Item.Capabilities.Contains("map.layer")) LoadCommunityLayers(shelf); }
+            finally
+            {
+                RevokeCommunityPlans(shelf);
+                if (row.Item.Capabilities.Contains("map.layer")) LoadCommunityLayers(shelf);
+            }
             ForgetResults(row);
             return shelf.List();
         }
@@ -176,13 +181,16 @@ internal sealed partial class Workbench
         var tool = ToolDirectory(_root, IsJapanese, "community-" + row.Source, row.Item.Id, community: true);
         int? format = PackFiles.ReadStateVersion(tool);
         if (format.HasValue && format != 1) throw new DataError("pack.stateIncompatible");
-        if (action == "enable")
+        if (action is "enable" or "applyLayerUpdate")
         {
-            shelf.Select(row, true);
+            if (action == "enable") shelf.Select(row, true);
+            else ApplyLayerUpdate(shelf, row, program, tool, body);
+            RevokeCommunityPlans(shelf);
             LoadCommunityLayers(shelf);
             ForgetResults(row);
             return shelf.List();
         }
+        if (action == "authorizePlan") return AuthorizeCommunityPlan(row, program, ReadString(body, "plan"));
         if (action == "run") return await RunCommunity(row, program, body, intent, cancel).ConfigureAwait(false);
         var directory = Path.Combine(tool, "state");
         CheckToolDirectory(directory);
@@ -218,7 +226,12 @@ internal sealed partial class Workbench
             {
                 if (source == "dashboard") CommunityDashboard.ValidateState(view, v, entries?.Select(e => e.Id).ToHashSet());
                 else ValidatePanel(v, view, entries);
-            }, out revision, source == "dashboard" ? v => CommunityDashboard.ValidateState(view, v, null) : null) : null;
+            }, out revision, source switch
+            {
+                "dashboard" => v => CommunityDashboard.ValidateState(view, v, null),
+                "codex" => v => CommunityDashboard.Ids(v, null),
+                _ => null
+            }) : null;
         if (action == "save" && program.Capabilities.Contains("map.layer")) LoadCommunityLayers(shelf);
         var presets = program.Presets ? State(row.Item.Digest + ".presets.json",
             "savePresets", program.ValidatePresets, out presetRevision) : null;
@@ -233,9 +246,7 @@ internal sealed partial class Workbench
         if (state.ValueKind != JsonValueKind.Array) throw new DataError("community.schema");
         if (entries != null)
         {
-            var ids = entries.Select(e => e.Id).ToHashSet();
-            if (state.GetArrayLength() > ids.Count || state.EnumerateArray().Any(v =>
-                v.ValueKind != JsonValueKind.String || !ids.Remove(v.GetString()!))) throw new DataError("community.schema");
+            CommunityDashboard.Ids(state, entries.Select(e => e.Id).ToHashSet());
             return;
         }
         int count = view.GetProperty("groups").GetArrayLength() * view.GetProperty("slots").GetInt32();

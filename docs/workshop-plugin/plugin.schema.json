@@ -31,8 +31,8 @@
         "capabilities": {
           "type": "array",
           "uniqueItems": true,
-          "maxItems": 10,
-          "items": {"enum": ["scene.read", "nav.read", "task.patrol", "task.daily", "task.mail", "nav.goto", "task.read", "codex.read", "state.write", "map.layer"]}
+          "maxItems": 13,
+          "items": {"enum": ["scene.read", "nav.read", "task.patrol", "task.daily", "task.mail", "nav.goto", "task.read", "codex.read", "state.write", "map.layer", "workflow.add", "task.home", "home.revisit"]}
         },
         "actions": {
           "type": "object",
@@ -55,10 +55,16 @@
           }
         },
         "view": {"$ref": "#/$defs/view"},
+        "plans": {"$ref": "#/$defs/plans"},
         "presets": {"const": true}
       },
       "required": ["schemaVersion", "capabilities"],
       "dependentRequired": {"presets": ["actions"]},
+      "allOf": [{
+        "if": {"required": ["plans"]},
+        "then": {"$ref": "#/$defs/planPermissions"},
+        "else": {"properties": {"capabilities": {"items": {"not": {"enum": ["workflow.add", "task.home", "home.revisit"]}}}}}
+      }],
       "if": {"required": ["view"], "properties": {"view": {"properties": {"source": {"const": "dashboard"}}}}},
       "then": {
         "properties": {"schemaVersion": {"const": 2}, "capabilities": {"contains": {"const": "state.write"}}},
@@ -73,10 +79,11 @@
             "then": {"properties": {"capabilities": {"contains": {"const": "map.layer"}}}},
             "else": {"properties": {"capabilities": {"not": {"contains": {"const": "map.layer"}}}}}
           },
-          {"if": {"not": {"required": ["actions"]}}, "then": {"properties": {"capabilities": {"items": {"enum": ["state.write", "map.layer", "codex.read"]}}}}}
+          {"if": {"not": {"anyOf": [{"required": ["actions"]}, {"required": ["plans"]}]}},
+           "then": {"properties": {"capabilities": {"items": {"enum": ["state.write", "map.layer", "codex.read"]}}}}}
         ]
       },
-      "else": {"required": ["actions"], "properties": {"capabilities": {"not": {"contains": {"const": "map.layer"}}}}}
+      "else": {"anyOf": [{"required": ["actions"]}, {"required": ["plans"]}], "properties": {"capabilities": {"not": {"contains": {"const": "map.layer"}}}}}
     },
     {
       "type": "object",
@@ -96,6 +103,89 @@
     }
   ],
   "$defs": {
+    "plans": {
+      "description": "仅 V2。各项 id 唯一，用户预览并逐项确认后加入当前方案。任务只读，不立即运行。",
+      "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/plan"}
+    },
+    "plan": {
+      "type": "object", "unevaluatedProperties": false,
+      "required": ["id", "label", "op"],
+      "properties": {"id": {"$ref": "#/$defs/dashboardId"}, "label": {"$ref": "#/$defs/dashboardLabel"}},
+      "oneOf": [
+        {
+          "properties": {
+            "op": {"const": "task.patrol"}, "mapId": {"$ref": "#/$defs/navMap"},
+            "routeId": {"type": "string", "pattern": "^builtin-[a-f0-9]{12}$", "maxLength": 20}
+          },
+          "required": ["mapId", "routeId"]
+        },
+        {"properties": {"op": {"const": "task.daily"}}},
+        {"properties": {"op": {"const": "task.mail"}}},
+        {
+          "properties": {"op": {"const": "task.home"}, "revisit": {"type": "boolean"}},
+          "required": ["module", "revisit"],
+          "oneOf": [
+            {"properties": {"module": {"const": "hatch"}}},
+            {
+              "properties": {
+                "module": {"const": "mill"},
+                "recipe": {"type": "integer", "minimum": 0, "maximum": 6},
+                "quantity": {"type": "integer", "minimum": 1, "maximum": 99}
+              },
+              "required": ["recipe", "quantity"]
+            }
+          ]
+        }
+      ]
+    },
+    "planPermissions": {
+      "properties": {"schemaVersion": {"const": 2}, "capabilities": {"contains": {"const": "workflow.add"}}},
+      "allOf": [
+        {
+          "if": {"properties": {"plans": {"contains": {"required": ["revisit"], "properties": {"revisit": {"const": true}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "home.revisit"}}}},
+          "else": {"properties": {"capabilities": {"not": {"contains": {"const": "home.revisit"}}}}}
+        },
+        {
+          "if": {"anyOf": [{"required": ["view"]}, {"required": ["presets"]}]},
+          "then": {"properties": {"capabilities": {"contains": {"const": "state.write"}}}},
+          "else": {"properties": {"capabilities": {"not": {"contains": {"const": "state.write"}}}}}
+        },
+        {
+          "if": {"required": ["view"], "properties": {"view": {"properties": {"source": {"const": "codex"}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "codex.read"}}}},
+          "else": {
+            "if": {"not": {"required": ["view"], "properties": {"view": {"properties": {"source": {"const": "dashboard"}}}}}},
+            "then": {"properties": {"capabilities": {"not": {"contains": {"const": "codex.read"}}}}}
+          }
+        },
+        {
+          "if": {"not": {"required": ["actions"]}},
+          "then": {"properties": {"capabilities": {"items": {"not": {"enum": ["scene.read", "nav.read", "nav.goto", "task.read"]}}}}}
+        },
+        {
+          "if": {"properties": {"plans": {"contains": {"properties": {"op": {"const": "task.patrol"}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "task.patrol"}}}},
+          "else": {"if": {"not": {"required": ["actions"]}}, "then": {"properties": {"capabilities": {"not": {"contains": {"const": "task.patrol"}}}}}}
+        },
+        {
+          "if": {"properties": {"plans": {"contains": {"properties": {"op": {"const": "task.daily"}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "task.daily"}}}},
+          "else": {"if": {"not": {"required": ["actions"]}}, "then": {"properties": {"capabilities": {"not": {"contains": {"const": "task.daily"}}}}}}
+        },
+        {
+          "if": {"properties": {"plans": {"contains": {"properties": {"op": {"const": "task.mail"}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "task.mail"}}}},
+          "else": {"if": {"not": {"required": ["actions"]}}, "then": {"properties": {"capabilities": {"not": {"contains": {"const": "task.mail"}}}}}}
+        },
+        {
+          "if": {"properties": {"plans": {"contains": {"properties": {"op": {"const": "task.home"}}}}}},
+          "then": {"properties": {"capabilities": {"contains": {"const": "task.home"}}}},
+          "else": {"properties": {"capabilities": {"not": {"contains": {"const": "task.home"}}}}}
+        }
+      ]
+    },
     "v1Expression": {"properties": {"field": {"not": {"enum": ["x", "y"]}}, "left": {"$ref": "#/$defs/v1Expression"}, "right": {"$ref": "#/$defs/v1Expression"}}},
     "v1Nodes": {
       "additionalProperties": {

@@ -293,7 +293,7 @@ BLOCK_FIELDS = {
 }
 
 
-def dashboard_id(value, path, seen):
+def identifier(value, path, seen):
     check(isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", value) and value not in seen, path)
     seen.add(value)
 
@@ -302,7 +302,7 @@ def dashboard_block(block, path, keys):
     kind = obj(block, path).get("kind")
     check(isinstance(kind, str) and kind in BLOCK_FIELDS, path + ".kind")
     obj(block, path, "kind", "label", "key", *BLOCK_FIELDS[kind])
-    dashboard_id(block["key"], path + ".key", keys)
+    identifier(block["key"], path + ".key", keys)
     label(block["label"], path + ".label")
     initial = block.get("initial")
     if kind == "toggle":
@@ -339,7 +339,7 @@ def dashboard_layers(layers):
     for i, layer in enumerate(layers):
         path = f"view.layers[{i}]"
         obj(layer, path, "id", "label", "mapId", "mapVersion", "color", "kind", "points")
-        dashboard_id(layer["id"], path + ".id", ids)
+        identifier(layer["id"], path + ".id", ids)
         label(layer["label"], path + ".label")
         label(layer["mapVersion"], path + ".mapVersion")
         check(layer["mapId"] in MAPS, path + ".mapId")
@@ -378,6 +378,37 @@ def dashboard(view):
     return required
 
 
+def plan_permissions(plans):
+    check(isinstance(plans, list) and 1 <= len(plans) <= 8, "plans")
+    ids, required = set(), {"workflow.add"}
+    for i, plan in enumerate(plans):
+        path = f"plans[{i}]"
+        op = obj(plan, path).get("op")
+        common = ("id", "label", "op")
+        if op == "task.patrol":
+            obj(plan, path, *common, "routeId", "mapId")
+            check(plan["mapId"] in MAPS, path + ".mapId")
+            check(isinstance(plan["routeId"], str) and re.fullmatch(r"builtin-[a-f0-9]{12}", plan["routeId"]),
+                  path + ".routeId")
+        elif op == "task.home":
+            mill = plan.get("module") == "mill"
+            obj(plan, path, *common, "module", "revisit", *(("recipe", "quantity") if mill else ()))
+            check(mill or plan["module"] == "hatch", path + ".module")
+            check(type(plan["revisit"]) is bool, path + ".revisit")
+            if plan["revisit"]:
+                required.add("home.revisit")
+            if mill:
+                for key, low, high in (("recipe", 0, 6), ("quantity", 1, 99)):
+                    check(integer(plan[key]) and low <= plan[key] <= high, path + "." + key, "range")
+        else:
+            check(op in REWARDS, path + ".op")
+            obj(plan, path, *common)
+        identifier(plan["id"], path + ".id", ids)
+        label(plan["label"], path + ".label")
+        required.add(op)
+    return required
+
+
 def validate(m, p, public=False):
     obj(m, FILES[0], "id", "version", "title", "author", "description", "type", "game", "minHost", "mapId", "locale", "files")
     for key in ("id", "version", "minHost", "author", "title", "description"):
@@ -389,7 +420,7 @@ def validate(m, p, public=False):
     check(not public or (m["minHost"] != "0.0.0" and not m["id"].startswith("example.")), "minHost/id", "localOnly")
     version = obj(p, FILES[1]).get("schemaVersion")
     check(integer(version) and version in (1, 2), "schemaVersion")
-    caps = set() if p.get("capabilities") == [] else unique(p.get("capabilities"), "capabilities", 10 if version == 2 else 9)
+    caps = set() if p.get("capabilities") == [] else unique(p.get("capabilities"), "capabilities", 13 if version == 2 else 9)
     keys = ["schemaVersion", "capabilities"]
     required = set()
     if "view" in p:
@@ -408,6 +439,10 @@ def validate(m, p, public=False):
                 for item in unique(v[field], field, limit):
                     label(item, field)
             required = {"state.write"}
+    if "plans" in p:
+        check(version == 2, "plans")
+        keys.append("plans")
+        required.update(plan_permissions(p["plans"]))
     if "actions" in p:
         keys.append("actions")
         if "presets" in p:
@@ -424,7 +459,7 @@ def validate(m, p, public=False):
             except ValueError as exc:
                 code, _, field = str(exc).partition(" · ")
                 raise ValueError(f"{code} · actions.{key}.{field}") from exc
-    elif "view" not in p:
+    elif "view" not in p and "plans" not in p:
         required.update(action({k: val for k, val in p.items() if k not in keys}, {"main": p}, version=version))
         keys.extend(["entry", "nodes", "parameters", "outputs"])
     obj(p, FILES[1], *keys)
@@ -482,7 +517,8 @@ def build(folder):
 
 
 TEMPLATES = ("material-plan", "codex-list", "home-drafts", "world-ready", "scene-guide", "world-signals",
-             "map-check", "patrol-request", "goto-check", "patrol-followup", "reward-check", "dashboard-map")
+             "map-check", "patrol-request", "goto-check", "patrol-followup", "reward-check", "dashboard-map",
+             "material-run", "home-assistant")
 
 
 def docs():
@@ -614,33 +650,13 @@ def probe(image, host):
 
 def api(name=None):
     """Return the interface list or one self-contained schema and a working example."""
+    import community_api
+
     schema = parse((docs() / "plugin.schema.json").read_bytes())
-    defs = schema["$defs"]
-    catalog = {}
-    for kind, field in (("node", "op"), ("view", "source")):
-        for spec in defs[kind]["oneOf"]:
-            if "$ref" in spec:
-                spec = defs[spec["$ref"].split("/")[-1]]
-            key = spec["properties"][field]["const"]
-            if kind == "view":
-                key = "view." + key
-            permissions = {"view.codex": ["codex.read", "state.write"], "view.draft": ["state.write"],
-                           "view.dashboard": ["state.write"], "nav.locate": ["nav.read"], "task.patrol": ["task.patrol"],
-                           "nav.goto": ["nav.goto"], "task.result": ["task.read"], **{op: [op] for op in REWARDS}}
-            catalog[key] = (spec, permissions.get(key, ["scene.read"] if key.startswith("scene.") else []))
-    catalog["expression"] = (defs["expression"], [])
+    catalog = community_api.interfaces(schema, REWARDS)
 
     def details(key, perms):
-        info = {"capabilities": perms}
-        if key == "view.dashboard":
-            info.update(schemaVersion=2, conditionalCapabilities={"codex": "codex.read", "map": "map.layer"})
-        elif key in ("scene.wait", "scene.select"):
-            info["v2Pages"] = sorted(EXTRA_PAGES)
-        elif key == "scene.match":
-            info["v2Signals"] = {"enemyBar": {"const": True, "excludes": {"combat": False}, "missing": "wait"}}
-        elif key in ("nav.locate", "expression"):
-            info["v2Coordinates"] = {"fields": COORDINATES, "rounding": "nearestAwayFromZero", "missing": "fallback"}
-        return info
+        return community_api.details(key, perms, EXTRA_PAGES, COORDINATES)
 
     if name is None:
         return {"schemaVersion": 2, "schemaVersions": [1, 2], "sources": ["manual"], "templates": TEMPLATES,
@@ -650,42 +666,29 @@ def api(name=None):
                 "referenceFields": REF_FIELDS, "requiresFallback": FALLBACK_FIELDS}
     check(name in catalog, name, "unknownApi")
     spec, permissions = catalog[name]
-    referenced = {}
-
-    def include(value):
-        if isinstance(value, dict):
-            if "$ref" in value:
-                key = value["$ref"].split("/")[-1]
-                if key not in referenced:
-                    referenced[key] = defs[key]
-                    include(defs[key])
-            for child in value.values():
-                include(child)
-        elif isinstance(value, list):
-            for child in value:
-                include(child)
-
-    include(spec)
-    template = {"view.dashboard": "dashboard-map", "view.codex": "codex-list", "view.draft": "home-drafts",
+    template = {"plans": "material-run", "view.dashboard": "dashboard-map", "view.codex": "codex-list", "view.draft": "home-drafts",
                 "scene.wait": "world-ready", "scene.select": "scene-guide", "scene.match": "world-signals",
                 "nav.locate": "map-check", "task.patrol": "patrol-request",
                 "nav.goto": "goto-check", "task.result": "goto-check",
                 **{op: "reward-check" for op in REWARDS}}.get(name, "material-plan")
     _, program, _ = load(docs() / template)
-    if name.startswith("view."):
+    if name == "plans":
+        example = program["plans"]
+    elif name.startswith("view."):
         example = program["view"]
     elif name == "expression":
         example = {"fn": "ceilDiv", "left": 93, "right": 8}
     else:
         example = next(n for a in entries(program).values() for n in a["nodes"].values() if n["op"] == name)
     return {"name": name, **details(name, permissions), "template": template, "example": example,
-            "schema": {"$schema": schema["$schema"], **spec, "$defs": referenced}}
+            "schema": community_api.standalone(schema, spec)}
 
 
 def sdk(out):
     guide = docs() / "AGENT.md"
     files = {"community_pack.py": Path(__file__), "AGENTS.md": guide if guide.is_file() else docs().parent / "AGENTS.md"}
-    for name in ("plugin.schema.json", "manifest.schema.json"):
+    files["community_api.py"] = Path(__file__).with_name("community_api.py")
+    for name in ("plugin.schema.json", "manifest.schema.json", "dashboard.md", "plans.md"):
         files["workshop-plugin/" + name] = docs() / name
     for template in TEMPLATES:
         load(docs() / template)
@@ -753,10 +756,11 @@ if __name__ == "__main__":
         if args.command == "call":
             emit(call(p, args.entry, parse(args.args.encode("utf-8"))))
             sys.exit(0)
-        summary = {"id": m["id"], "version": m["version"], "title": m["title"],
+        summary = {"schemaVersion": p["schemaVersion"], "id": m["id"], "version": m["version"], "title": m["title"],
                    "capabilities": p["capabilities"], "sha256": digest(data)}
         if args.command == "inspect":
-            summary.update(actions=describe(p), view=p.get("view"), presets=p.get("presets", False))
+            summary.update(plans=p.get("plans", []), actions=describe(p), view=p.get("view"),
+                           presets=p.get("presets", False))
         if args.command == "preview":
             if args.out:
                 check(docs().parent.name == "docs", "preview --out", "repositoryRequired")

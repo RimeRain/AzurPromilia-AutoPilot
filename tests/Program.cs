@@ -21,6 +21,8 @@ internal static partial class Program
     {
         RoundFaultChecks();
         CommunityChecks();
+        CommunityApprovalChecks();
+        LayerUpdateChecks.Run();
         CommunityObservationChecks();
         ExplorationArchiveChecks();
         ExternalRunChecks();

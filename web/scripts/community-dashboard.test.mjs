@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initialPanel, observationPlan, toggleFilter } from '../src/communityModel.ts'
+import { authorizedJob, initialPanel, observationPlan, toggleFilter } from '../src/communityModel.ts'
 import { invalidField, layerFrame, layerGroups, moveItem, tableRows, toggleItem } from '../src/communityDashboardModel.ts'
 
 test('dashboard state spans tabs, omits static content and belongs to one plugin', () => {
@@ -94,8 +94,26 @@ test('restore removes unavailable watches across dashboard tabs without editing 
   assert.deepEqual(initialPanel({ program, state, entries: [] }).watch, [])
 })
 
-test('V1 watch and draft states are never pruned against the catalog', () => {
-  for (const [source, state] of [['codex', ['gone']], ['draft', [[1, 0]]]]) {
-    assert.strictEqual(initialPanel({ program: { view: { source } }, entries: [], state }), state)
-  }
+test('standalone codex prunes stale watches only with a catalog and preserves drafts', () => {
+  const program = { view: { source: 'codex' } }
+  const state = Object.freeze(['02A', 'gone', '01'])
+  const entries = [{ id: '01' }, { id: '02A' }]
+  const restored = initialPanel({ program, entries, state })
+  assert.deepEqual(restored, ['02A', '01'])
+  assert.strictEqual(initialPanel({ program, entries, state: restored }), restored)
+  assert.strictEqual(initialPanel({ program, state }), state)
+  assert.deepEqual(initialPanel({ program, entries: [], state }), [])
+  const draft = [[1, 0]]
+  assert.strictEqual(initialPanel({ program: { view: { source: 'draft' } }, entries: [], state: draft }), draft)
+})
+
+test('authorization accepts only the selected source, digest and plan and preserves the native job', () => {
+  const row = { source: 'local', item: { digest: 'abc' } }
+  const job = { plugin: 'home', community: { source: 'local', digest: 'abc', plan: 'mill' } }
+  assert.strictEqual(authorizedJob(job, row, 'mill'), job)
+  assert.throws(() => authorizedJob(job, row, 'hatch'))
+  assert.throws(() => authorizedJob(job, { ...row, source: 'hub' }, 'mill'))
+  assert.throws(() => authorizedJob(job, { ...row, item: { digest: 'def' } }, 'mill'))
+  assert.throws(() => authorizedJob({ plugin: 'home' }, row, 'mill'))
+  assert.throws(() => authorizedJob({ program: {} }, row, 'mill'))
 })

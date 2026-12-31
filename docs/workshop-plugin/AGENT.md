@@ -2,11 +2,21 @@
 
 这是给插件作者和编程 Agent 的离线开发包。创建、查询、试算、校验和打包只需 Python 3.10+ 标准库。可选的截图检测和内置线路查询还需本机兼容的 APAP NEXT 客户端。在解压目录运行下列命令。源码仓库内使用时，脚本位于 `deployment/route-hub/community_pack.py`，样例和协议位于 `docs/workshop-plugin/`。
 
-## 接到需求后
+## 给 AI 的最短流程
 
-1. 先查 `api.json` 或运行 `python community_pack.py api`。找不到的能力请明确列出，避免虚构操作名。运行 `python community_pack.py api scene.select` 可取得一个接口的权限、可复制示例和完整 JSON Schema。把末尾参数换成任一接口名即可。
-2. 用 `init` 在独立目录生成最接近的模板。编辑 `manifest.json` 和 `plugin.json`，源码目录中只放这两个文件。软件根据声明生成运行时界面。无需编写 HTML、脚本或宿主代码。
-3. 用 `inspect` 核对入口和默认值，计算动作使用 `call` 验证。按返回的 `error` 和 `field` 修正。校验通过才打包，随后复查 ZIP。交付插件包、用途、所需权限、试算结果及仍需游戏实测的步骤。
+SDK 解压后，面板控件和图层示例见 `workshop-plugin/dashboard.md`，工作流授权、磨坊配方编号和孵蛋消耗见 `workshop-plugin/plans.md`。源码仓库中两份指南与本文同目录。生成家园计划前先查配方表，在确认说明中写清每槽数量、品质偏好、用卡和回访可能带来的追加消耗。不要猜测原料用量。
+
+1. 把需求拆成显示、保存、手动检查、执行四类。查 `api.json` 或 `python community_pack.py api 接口名`，按返回的样例和 Schema 选模板。先列出不支持的部分和每项权限的用途。禁止猜字段、加脚本、改宿主、读个人档案或代用户授权。
+2. 用 `init` 新建目录，只编辑 `manifest.json` 和 `plugin.json`。普通计算与手动动作沿用 V1。需要以下增量才用 `plugin.json` 的 `schemaVersion: 2`，清单格式不变。权限取面板、动作和计划的精确并集。
+3. 运行 `inspect`、`check`、`preview`。有纯计算入口时用 `call` 复算，按 `error` 和 `field` 修正。打包后再查 ZIP。交付两份源文件、预览、ZIP、摘要、最低宿主、权限和实测清单。标清哪些只做了离线验证，未经委托不投稿。
+
+| V2 阶段 | 从哪里开始 | 不可越过的边界 |
+|---|---|---|
+| 1 面板与图层 | `api view.dashboard`，模板 `dashboard-map` | 控件和图层内联。需 `state.write`，图鉴加 `codex.read`，有图层加 `map.layer`。手动保存并应用，只显示匹配底图的图层，无自动导航 |
+| 2 加入工作流 | `api plans`，模板 `material-run` | 1–8 个固定选项，需 `workflow.add` 和各任务同名权限。仅内置普通巡航、日常、邮件和下列家园模块。逐项预览确认后加入，另行启动。不能把动作、计算结果或面板值绑定到任务 |
+| 3 回访与数据更新 | `home-assistant`、`dashboard-map` | `task.home` 仅磨坊或孵蛋，禁止种子消费。`revisit:true` 加 `home.revisit`，间隔由宿主决定。图层数据只能由用户手动从已下载的同来源、同包 ID、其他版本图层包切换，可切回。无网络更新接口 |
+
+`plans` 可单独使用或与 `actions`、`view` 并列。每次授权限定一个只读任务，重复用工作流组循环。授权不能导入导出，停用或切版后需重新确认。查结果看工作流日志。以下手动动作仍逐次确认任务，`task.result` 只读对应手动请求的回执。
 
 以下命令使用 PowerShell 7。Windows 的 Python 启动器也可以用 `py -3.13`。
 
@@ -17,11 +27,14 @@ python community_pack.py init my-plan --template material-plan --id studio.mater
 python community_pack.py inspect my-plan
 python community_pack.py call my-plan plan --args '{"double":true}'
 python community_pack.py check my-plan --json
+python community_pack.py preview my-plan --json
 python community_pack.py pack my-plan --out my-plan.zip --json
 python community_pack.py check my-plan.zip --json
 ```
 
 默认材料样例开启双倍后应返回 `{"status":"success","values":{"missing":93,"runs":6,"minutes":18}}`。参数允许省略，自动填充默认值。多余字段、错误类型、越界值均会报错。输出目标必须尚不存在。
+
+独立 SDK 的 `preview --json` 输出完整声明。源码仓库装好 web 依赖后可从仓库根目录运行 `python deployment/route-hub/community_pack.py preview docs/workshop-plugin/dashboard-map --out dashboard.html`。HTML 仅供本地核对，不能验证游戏画面、地图匹配、工作流执行或回访。
 
 ## 接口速查
 
@@ -193,5 +206,5 @@ python community_pack.py inspect my-rewards
 - `api`、`inspect`、`call`、`probe`、`routes` 默认向标准输出写一份 UTF-8 JSON。其他命令带 `--json` 可获得同样格式。成功退出码为 0，校验失败退出码为 2。常见错误有 `community.schema` 结构不合法、`community.range` 数值越界、`community.graph` 节点或时间预算错误、`community.permission` 权限不匹配、`community.probe` 客户端离线查询失败。
 - `actions` 最多八个入口，均为 `sources: ["manual"]`。每个入口最多 32 个参数、16 个输出、128 个节点。布尔和 32 位整数按类型传递。按完整参数范围验证计算。路径必须无环且所有节点可达。单入口简写由工具识别为 `main`。
 - 画面权限为 `scene.read`。`scene.wait` 和 `scene.select` 支持大世界 `ap.world`、菜单 `ap.menu`、世界地图 `ap.map`、区域地图 `ap.region`。`plugin.json` 的 `schemaVersion` 为 2 时还支持邮件 `ap.mail`、日常 `ap.daily` 和开始旅程页 `ap.title`，最多可同时选择 7 页。单次等待 1000 至 10000 毫秒，连续确认帧数和尝试次数均为 1 至 3，最长路径含重试最多 30 秒。真实检查须由玩家在桌面端启动。离线 `call` 到达观察、查询或任务节点时返回 `community.hostRequired`，不会伪造识别结果。没有开放游戏输入、任意 OCR、网络或外部脚本接口。
-- `presets: true` 需要 `state.write`，每个入口可保存八套参数。面板和动作可以并存，数据各自独立。权限取所有入口和面板的并集，禁止多报或少报。
+- `presets: true` 需要 `state.write`，每个入口可保存八套参数。面板和动作可以并存，数据各自独立。保存面板不会启动动作。
 - 安装包只交付两个 JSON。工具按实际字节重算成员摘要。标识与版本一经分发，内容变更需提升版本。示例前缀 `example.` 和最低版本 `0.0.0` 仅供本地。公开投稿前填写实际最低兼容版本并运行 `check 文件.zip --public --json`。

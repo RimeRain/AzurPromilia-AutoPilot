@@ -45,7 +45,7 @@ internal sealed partial class MapOverlay
         bool limited = false;
         foreach (var layer in selected)
         {
-            if (!MatchesAtlas(layer, atlas) || layer.Color is not { Length: 7 } hex || hex[0] != '#' ||
+            if (!CommunityDashboard.MatchesAtlas(layer, atlas) || layer.Color is not { Length: 7 } hex || hex[0] != '#' ||
                 !uint.TryParse(hex.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint rgb))
                 continue;
             if (_community.Count >= 128 || pointCount + layer.Points.Length > 8192)
@@ -64,18 +64,6 @@ internal sealed partial class MapOverlay
             _reportedLimit = new(selected);
             workspace.NoteFault(new DataError("community.layerLimit"), "community");
         }
-        return true;
-    }
-
-    private static bool MatchesAtlas(CommunityLayer layer, AtlasInfo atlas)
-    {
-        if (layer == null || layer.MapId != atlas.Id || layer.MapVersion != atlas.Version ||
-            layer.Points is not { Length: > 0 and <= 4096 } points) return false;
-        int minimum = layer.Kind switch { "pins" => 1, "line" => 2, "area" => 3, _ => int.MaxValue };
-        if (points.Length < minimum) return false;
-        foreach (var p in points)
-            if (p is not [>= 0 and <= 32768, >= 0 and <= 32768] || !atlas.Contains(new(p[0], p[1])))
-                return false;
         return true;
     }
 
@@ -105,9 +93,17 @@ internal sealed partial class MapOverlay
             using (var ctx = visual.RenderOpen())
             {
                 var labels = new List<(Point At, int Number, Pen Border)>(64);
+                var marginLabels = new List<(Point At, int Number, Pen Border)>();
                 var viewport = new Rect(margin, margin, width, width);
                 foreach (var (layer, color) in _community.OrderBy(item => item.Layer.Kind, StringComparer.Ordinal))
-                    DrawLayer(ctx, layer, color, center, edge, scale, viewport, labels);
+                    DrawLayer(ctx, layer, color, center, edge, scale, viewport, labels, marginLabels);
+
+                // Reserve the label budget for the current viewport before filling the pan margin.
+                foreach (var candidate in marginLabels)
+                {
+                    if (CanLabel(labels, candidate.At)) labels.Add(candidate);
+                    else ctx.DrawEllipse(candidate.Border.Brush, null, candidate.At, 2.5, 2.5);
+                }
 
                 // Draw labels last so dense fallback dots cannot obscure the numbers.
                 foreach (var (p, number, pen) in labels)
@@ -139,7 +135,8 @@ internal sealed partial class MapOverlay
     }
 
     private static void DrawLayer(DrawingContext dc, CommunityLayer layer, Brush color, WorldPoint center,
-        int edge, double scale, Rect viewport, List<(Point At, int Number, Pen Border)> labels)
+        int edge, double scale, Rect viewport, List<(Point At, int Number, Pen Border)> labels,
+        List<(Point At, int Number, Pen Border)> marginLabels)
     {
         Point Project(double[] p) => new(edge / 2d + (p[0] - center.X) * scale, edge / 2d + (p[1] - center.Y) * scale);
         var points = layer.Points;
@@ -151,8 +148,10 @@ internal sealed partial class MapOverlay
             {
                 var p = Project(points[i]);
                 if (!bounds.Contains(p)) continue;
-                if (viewport.Contains(p) && CanLabel(labels, p))
-                    labels.Add((p, i + 1, pen));
+                var candidates = viewport.Contains(p) ? labels : marginLabels;
+                if (labels.Count < 64 && p.X >= 0 && p.X <= edge && p.Y >= 0 && p.Y <= edge &&
+                    CanLabel(candidates, p))
+                    candidates.Add((p, i + 1, pen));
                 else
                     dc.DrawEllipse(color, null, p, 2.5, 2.5);
             }

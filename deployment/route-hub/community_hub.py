@@ -1,7 +1,8 @@
 """Separate review queue for preview plugins. No items are inserted into legacy resources."""
 import json
 import time
-from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
+from typing import Annotated
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app.auth import require_admin, require_user
@@ -64,14 +65,19 @@ def submit(file: UploadFile, user=Depends(require_user)):
 
 
 @router.get("/submissions")
-def submissions(user=Depends(require_user)):
+def submissions(user=Depends(require_user), page: Annotated[int, Query(ge=1, le=2**31 - 1)] = 1):
+    size = 300
     with store() as db:
         rows = db.execute("""SELECT meta,state,owner,submitted,reason FROM community_versions v
-            JOIN community_authors USING(id) WHERE owner=? OR ? ORDER BY v.rowid DESC LIMIT 300""",
-            (user["id"], bool(user["is_admin"]))).fetchall()
-    return {"canSubmit": plugin_author(user), "items": [
+            JOIN community_authors USING(id) WHERE owner=? OR ? ORDER BY v.rowid DESC LIMIT ? OFFSET ?""",
+            (user["id"], bool(user["is_admin"]), size + 1, (page - 1) * size)).fetchall()
+    return {"canSubmit": plugin_author(user), "hasMore": len(rows) > size, "items": [
         dict(json.loads(row["meta"]), state=row["state"], owner=row["owner"],
-             reason=row["reason"], submitted=row["submitted"]) for row in rows]}
+             reason=row["reason"], submitted=row["submitted"]) for row in rows[:size]]}
+
+
+def version_order(row):
+    return tuple(map(int, row["version"].split(".")))
 
 
 @router.get("/inspect/{sha}")
@@ -80,8 +86,11 @@ def inspect(sha: str, user=Depends(require_admin)):
         row = db.execute("SELECT id,body FROM community_versions WHERE digest=?", (sha,)).fetchone()
         if not row:
             raise HTTPException(404, "未找到该投稿")
-        previous = db.execute("""SELECT body FROM community_versions WHERE id=? AND state='approved'
-            AND digest<>? ORDER BY rowid DESC LIMIT 1""", (row["id"], sha)).fetchone()
+        candidates = db.execute("""SELECT version,digest FROM community_versions
+            WHERE id=? AND state='approved' AND digest<>?""", (row["id"], sha))
+        previous = max(candidates, key=version_order, default=None)
+        if previous:
+            previous = db.execute("SELECT body FROM community_versions WHERE digest=?", (previous["digest"],)).fetchone()
     def details(data):
         m, p, _ = read_plugin(data)
         return {"manifest": m, "plugin": p}
@@ -131,7 +140,7 @@ def catalog(schema: str = "1"):
                 item["schemaVersion"] = version
             else:
                 item.pop("schemaVersion", None)
-            order = tuple(map(int, row["version"].split(".")))
+            order = version_order(row)
             if key not in packages or order > packages[key][0]:
                 packages[key] = (order, item)
     return {"packages": [item for _, item in packages.values()], "blocked": blocked}

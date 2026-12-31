@@ -94,7 +94,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     {
         var next = workspace.Sample;
         var options = workspace.DisplayOptions;
-        if (_picker != null && (!options.Enabled || workspace.Automating)) _picker.Close();
+        bool? pickerAutomating = _picker != null && options.Enabled ? workspace.Automating : null;
+        if (_picker != null && (!options.Enabled || pickerAutomating == true)) _picker.Close();
         if (!options.Enabled || next == null || next.Capture != workspace.Capture ||
             (next.View.Large && workspace.Patrolling) ||
             OverlayWindow.Bounds(next.Window) is not { } client || client.Width != next.Width || client.Height != next.Height ||
@@ -130,7 +131,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         if (!_excluded && next.Source == CaptureMode.Dxgi) { StopWatching(); _window.Hide(); return; }
         _client = client;
         bool large = next.View.Large;
-        bool through = workspace.Automating || (!large && options.Locked);
+        bool automating = pickerAutomating ?? workspace.Automating;
+        bool through = automating || (!large && options.Locked);
         if (large && options.Large && !through)
         {
             bool wasDragging = _gesture.Dragging;
@@ -174,7 +176,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             _glyphs.Clear();
             InvalidateVisual();
         }
-        if (UpdateCommunity(next, large || workspace.Automating)) InvalidateVisual();
+        if (UpdateCommunity(next, large || automating)) InvalidateVisual();
         if (ReferenceEquals(_sample, next)) return;
         if (_sample?.Japanese != next.Japanese || _selected?.Wiki is { } point &&
             _sample?.WikiMarks != next.WikiMarks && next.WikiMarks?.Contains(point.Id) != _selected.Done)

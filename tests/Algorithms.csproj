@@ -3,6 +3,7 @@
   <ItemGroup>
     <Compile Include="../src/Games/AzurPromilia/CommunityProgram.cs" Link="CommunityProgram.cs"/>
     <Compile Include="../src/Games/AzurPromilia/CommunityDashboard.cs" Link="CommunityDashboard.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/CommunityLayerUpdate.cs" Link="CommunityLayerUpdate.cs"/>
     <EmbeddedResource Include="../docs/workshop-plugin/material-plan/plugin.json" LogicalName="community.material-plan"/>
     <EmbeddedResource Include="../docs/workshop-plugin/calculations.json" LogicalName="community.calculations"/>
     <EmbeddedResource Include="../docs/workshop-plugin/action-cases.json" LogicalName="community.action-cases"/>

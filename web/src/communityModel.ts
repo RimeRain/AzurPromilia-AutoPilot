@@ -1,5 +1,5 @@
 import { initialDashboard, type DashboardState, type DashboardView } from './communityDashboardModel.ts'
-import type { CodexEntry } from './model'
+import type { CodexEntry, Job } from './model'
 
 export interface CommunityItem {
   id: string; version: string; digest: string; title: string; author: string; description: string
@@ -91,8 +91,14 @@ export function observationPlan(action: Action, args: Args) {
 export type Filter = 'unowned' | 'owned' | 'unreached' | 'needStarBond' | 'variant' | 'normal' | 'watched'
 export type CommunityView = DashboardView | { source: 'codex'; filters: Filter[]; sort: 'id' | 'missing' | 'name' }
   | { source: 'draft'; groups: string[]; slots: number; choices: string[] }
+export type CommunityPlan = { id: string; label: string } & (
+  | { op: 'task.patrol'; mapId: 'sprout-valley' | 'felis'; routeId: string }
+  | { op: 'task.daily' | 'task.mail' }
+  | { op: 'task.home'; module: 'mill'; recipe: number; quantity: number; revisit: boolean }
+  | { op: 'task.home'; module: 'hatch'; revisit: boolean }
+)
 export interface CommunityPanel {
-  program: { schemaVersion?: 1 | 2; actions: Record<string, Action>; view?: CommunityView; presets?: boolean }
+  program: { schemaVersion?: 1 | 2; plans?: CommunityPlan[] | null; actions: Record<string, Action>; view?: CommunityView; presets?: boolean }
   presets?: Presets
   presetRevision?: string
   entries?: CodexEntry[]
@@ -101,8 +107,18 @@ export interface CommunityPanel {
 }
 export type CommunityRequest = { action: 'list' | 'refresh' } | { action: 'download'; digest: string }
   | (CommunityKey & ({ action: 'enable' | 'disable' | 'remove' | 'open' }
+    | { action: 'authorizePlan'; plan: string }
+    | { action: 'applyLayerUpdate'; targetDigest: string }
     | { action: 'save'; state: CommunityState; revision: string }
     | { action: 'savePresets'; state: Presets; revision: string }))
+
+export function authorizedJob(data: CommunityPanel | CommunityList | Job, row: CommunityRow, plan: string) {
+  if (!('plugin' in data)) throw new Error('community.schema')
+  const binding = data.community
+  if (!binding || binding.source !== row.source || binding.digest !== row.item.digest || binding.plan !== plan)
+    throw new Error('community.expired')
+  return data
+}
 
 export function defaults(action: Action): Args {
   return Object.fromEntries(Object.entries(action.parameters).map(([k, p]) => [k, p.default]))
@@ -124,24 +140,29 @@ export function validArgs(action: Action, args: Args) {
 
 export function initialPanel(panel: CommunityPanel): CommunityState {
   const view = panel.program.view
-  if (view?.source === 'dashboard') {
-    if (panel.state == null) return initialDashboard(view)
-    if (!panel.entries) return panel.state
-    const available = new Set(panel.entries.map(entry => entry.id))
-    // Keep the original reference unless the next explicit save will remove stale watches.
-    let state = panel.state as DashboardState
-    for (const { blocks } of view.tabs) for (const block of blocks) {
-      if (block.kind !== 'codex') continue
-      const watched = state[block.key] as string[]
-      const valid = watched.filter(id => available.has(id))
-      if (valid.length === watched.length) continue
-      if (state === panel.state) state = { ...state }
-      state[block.key] = valid
-    }
-    return state
+  if (panel.state == null) {
+    if (view?.source === 'dashboard') return initialDashboard(view)
+    return view?.source === 'draft' ? [Array(view.slots * view.groups.length).fill(0)] : []
   }
-  if (panel.state != null) return panel.state
-  return view?.source === 'draft' ? [Array(view.slots * view.groups.length).fill(0)] : []
+  if (!panel.entries || !view || view.source === 'draft') return panel.state
+  const available = new Set(panel.entries.map(entry => entry.id))
+  // Keep the original reference unless the next explicit save will remove stale watches.
+  function current(watched: string[]) {
+    const valid = watched.filter(id => available.has(id))
+    return valid.length === watched.length ? watched : valid
+  }
+  if (view.source === 'codex') return current(panel.state as string[])
+
+  let state = panel.state as DashboardState
+  for (const { blocks } of view.tabs) for (const block of blocks) {
+    if (block.kind !== 'codex') continue
+    const watched = state[block.key] as string[]
+    const valid = current(watched)
+    if (valid === watched) continue
+    if (state === panel.state) state = { ...state }
+    state[block.key] = valid
+  }
+  return state
 }
 
 export function codexCards(rows: CodexEntry[], watched: string[], query: string, filters: Filter[], sort: string) {

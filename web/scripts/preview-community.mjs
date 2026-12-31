@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const { item, program } = JSON.parse(readFileSync(0, 'utf8'))
 const data = { row: { item, source: 'local' }, panel: { program: {
+  schemaVersion: program.schemaVersion, plans: program.plans,
   view: program.view, presets: program.presets, actions: program.actions ?? (program.entry ? { main: program } : {}),
 } } }
 const view = program.view
