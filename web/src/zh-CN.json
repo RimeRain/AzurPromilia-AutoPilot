@@ -3217,6 +3217,8 @@
   "farmShiny.loop": "循环设置",
   "farmShiny.rounds": "循环轮数",
   "farmShiny.roundsHint": "所有选中线路各跑一次为一轮。",
+  "farm.ignoreErrors": "无视错误",
+  "farm.ignoreErrorsHint": "仅在多轮或无限刷闪时生效。线路出错且恢复失败后，只跳过本轮，下轮照常尝试。即使连续出错 3 次也保留该线路。遇闪保护和人工暂停仍生效。",
   "farmShiny.multi": "轮间冷却",
   "farmShiny.multiHint": "仅在还有下一轮时等待。普通据点的刷新时间可单独设置。",
   "farm.bossVisit": "Boss 驻守",

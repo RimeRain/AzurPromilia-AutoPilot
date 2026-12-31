@@ -632,7 +632,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                         OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
                     _journal, _shots, byMap[map].Atlas,
                     (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),
-                    cooldowns, (at, until) => SpotCleared(at, map, until));
+                    cooldowns, (at, until) => SpotCleared(at, map, until), job.Faults);
             }
             var target = patrol ? byMap[routes[job.RouteId].MapId] :
                 (dailyChests || egg) && GameLibrary.Supported(job.Category) ? _library.AssetsFor(job.Category) : assets;

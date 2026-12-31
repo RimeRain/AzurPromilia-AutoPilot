@@ -17,6 +17,50 @@ internal static partial class Program
             new Job("home").EndsWorkflowStep("task.partial", true), "finite partial steps still fail");
         Check(first.EndsWorkflowStep("task.unavailable", true) && first.EndsWorkflowStep("task.failed", true) &&
             !first.EndsWorkflowStep("task.failed", false), "infinite batches still respect retry exhaustion");
+
+        var finite = (first with { Lines = ["A", "B"], Rounds = 4 }).ForRounds();
+        var faults = finite.Faults!;
+        var otherMap = second.ForRounds();
+        Check((first with { Rounds = 1 }).ForRounds().Faults == null &&
+            new Job("home", Rounds: 2).ForRounds().Faults == null && otherMap.Faults != null,
+            "only repeating line batches track internal faults");
+        Check(faults.Skip("A", 10) == 1 && faults.Skip("B", 10) == 1 &&
+            !finite.EndsWorkflowStep("task.partial", true, 10) && finite.EndsWorkflowStep("task.partial", true, 11),
+            "multiple faults defer this round only, not a later unrelated partial result");
+        faults.Succeeded("B");
+        Check(faults.Skip("A", 11) == 2 && !faults.Excluded("A") && faults.Skip("B", 11) == 1,
+            "success clears only the corresponding line streak");
+        faults.Succeeded("B");
+        Check(faults.Skip("A", 12) == 3 && faults.Excluded("A") && !faults.Excluded("B") &&
+            !otherMap.Faults!.Unresolved && !finite.ForRounds().Faults!.Unresolved,
+            "three consecutive faults exclude one line for this map and execution only");
+        var held = new HashSet<string> { "B" };
+        Check(finite.AllLinesHeld(held) && !finite.AllLinesHeld(new HashSet<string>()) &&
+            !(finite with { FarmSettings = new(FindAction: "off") }).AllLinesHeld(held),
+            "stop only when all remaining lines are excluded or protected");
+        var infinite = first.ForRounds();
+        var looping = infinite.Faults!;
+        looping.Skip("A", 20);
+        looping.Succeeded("A");
+        Check(!looping.Unresolved && looping.Skip("A", 21) == 1, "a completed line starts its next streak at one");
+        looping.Skip("A", 22);
+        looping.Skip("A", 23);
+        Check(infinite.AllLinesHeld(new HashSet<string>()) && !otherMap.AllLinesHeld(new HashSet<string>()),
+            "an exhausted infinite map leaves another active map runnable");
+
+        var ignore = first with { FarmSettings = new(IgnoreErrors: true) };
+        Check((ignore with { Rounds = 1 }).ForRounds().Faults == null, "ignore errors cannot change a single run");
+        foreach (int rounds in new[] { 0, 4 })
+        {
+            var batch = (ignore with { Rounds = rounds }).ForRounds();
+            var tracked = batch.Faults!;
+            for (int i = 1; i <= 4; i++) Check(tracked.Skip("A", i) == i, "ignored faults still have a diagnostic count");
+            Check(!tracked.Unresolved && !tracked.Excluded("A") && !batch.AllLinesHeld(new HashSet<string>()) &&
+                batch.AllLinesHeld(new HashSet<string> { "A" }), "ignore errors retains lines but respects protected finds");
+            Check(!batch.EndsWorkflowStep("task.partial", true, 4) && !batch.EndsWorkflowStep("task.partial", true, 5) &&
+                batch.EndsWorkflowStep("task.unavailable", true), "ignore line failures only, not a broken batch");
+        }
+
         void Reject(Workflow flow, params Job[] jobs)
         {
             try { flow.ValidateRounds(jobs); Check(false, "reject unreachable workflow steps"); }

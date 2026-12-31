@@ -18,6 +18,8 @@ public interface IActivity : IDisposable
     // A route may be able to re-register locally after manual takeover.
     bool ResumeAfterTakeover => false;
     void RestartRoute(long releasedAt) => Resume(releasedAt);
+    // Called only after local recovery has been exhausted inside the activity.
+    bool TrySkipFaultedLine(RunContext run, long sequence) => false;
     ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel);
 }
 
@@ -450,7 +452,7 @@ public sealed partial class Engine : IAsyncDisposable
         }
         await using var scope = selection.Length > 0
             ? await _journal.BeginBatchAsync(batch, selection, lifetime).ConfigureAwait(false) : null;
-        bool partial = false, completed = selection.Length == 0;
+        bool partial = false, completed = selection.Length == 0, unresolved = false;
         int slotIndex = 0;
         // Adjacent map jobs of one line batch share rounds and one cooldown clock.
         for (int startIndex = first, next; startIndex < end; startIndex = next)
@@ -464,12 +466,13 @@ public sealed partial class Engine : IAsyncDisposable
             int firstSlot = slotIndex;
             slotIndex += next - startIndex;
             var pending = Enumerable.Range(startIndex, next - startIndex).ToList();
+            var rotation = pending.ToDictionary(i => i, i => jobs[i].ForRounds());
             for (int round = 1; pending.Count > 0 && (leader.Rounds == 0 || round <= leader.Rounds); round++)
             {
                 RunContext? clock = null;
                 foreach (int index in pending.ToArray())
                 {
-                    var job = jobs[index];
+                    var job = rotation[index];
                     if (job.Plugin != "home") await VisitAtBoundary(create, lifetime).ConfigureAwait(false);
                     int retry = 0;
                     while (true)
@@ -577,7 +580,7 @@ public sealed partial class Engine : IAsyncDisposable
                                 failure: (result is "task.unavailable" or "task.failed") && attempt.Reason.Length == 0);
                         }
                         lifetime.ThrowIfCancellationRequested();
-                        if (count != null && job.EndsWorkflowStep(result, retry >= limit))
+                        if (count != null && job.EndsWorkflowStep(result, retry >= limit, run.Id))
                         {
                             if (job.Plan?.ReviewBatch is { } close) await close(batch, lifetime).ConfigureAwait(false);
                             return (false, null);
@@ -598,6 +601,8 @@ public sealed partial class Engine : IAsyncDisposable
                         }
                         completed = true;
                         partial |= result == "task.partial";
+                        if (job.Faults is { } faults && job.Lines!.All(faults.Excluded))
+                            pending.Remove(index);
                         if (clock?.FirstEndedMs == null) clock = run;
                         break;
                     }
@@ -607,7 +612,7 @@ public sealed partial class Engine : IAsyncDisposable
                 {
                     // Keep held maps eligible for manual release while another map is still running.
                     var held = _journal.OpenLines(leader.Plugin);
-                    if (pending.All(index => jobs[index].AllLinesHeld(held)))
+                    if (pending.All(index => rotation[index].AllLinesHeld(held)))
                     {
                         _log.Add("wf.idle");
                         break;
@@ -615,6 +620,8 @@ public sealed partial class Engine : IAsyncDisposable
                 }
                 if (leader.IntervalSec > 0) await RoundInterval(clock, leader.IntervalSec, lifetime, create).ConfigureAwait(false);
             }
+            // Defer a faulted line's workflow policy until the other maps and rounds finish.
+            unresolved |= rotation.Values.Any(job => job.Faults?.Unresolved == true);
             // Activity disposal has drained the route's evidence and released the input lease.
             // Finish the last selected line before a later module can read the journal.
             if (leader.Plan?.ReviewBatch is { } review &&
@@ -622,7 +629,7 @@ public sealed partial class Engine : IAsyncDisposable
                     job.Plugin == leader.Plugin && !job.SkipCompleted(results)))
                 await review(batch, lifetime).ConfigureAwait(false);
         }
-        if (count != null) return (true, null);
+        if (count != null) return (!unresolved, null);
         lock (_gate)
         {
             lifetime.ThrowIfCancellationRequested();
@@ -646,7 +653,7 @@ public sealed partial class Engine : IAsyncDisposable
         Func<Job, IActivity>? create = null)
     {
         int consecutiveErrors = 0;
-        bool reset = false, claimed = false;
+        bool reset = false, claimed = false, activityErrorsOnly = true;
         long? faultAt = null;
         while (true)
         {
@@ -680,14 +687,17 @@ public sealed partial class Engine : IAsyncDisposable
                 pulse = _pulse.Token;
                 releasedAt = faultAt ?? _releasedAt;
             }
+            bool inActivity = false;
             try
             {
                 if (reset || restart)
                 {
+                    inActivity = true;
                     run.ReviewReason = null;
                     if (restart) activity.RestartRoute(releasedAt);
                     else if (resume) activity.Resume(releasedAt);
                     else activity.Reset(releasedAt);
+                    inActivity = false;
                     faultAt = null;
                     reset = false;
                 }
@@ -698,7 +708,9 @@ public sealed partial class Engine : IAsyncDisposable
                     run.CaptureId = frame?.CaptureId ?? 0;
                     run.FrameSequence = frame?.Sequence ?? -1;
                     run.CapturedMs = frame?.CapturedMs ?? 0;
+                    inActivity = true;
                     var result = await activity.AdvanceAsync(frame, run, pulse).ConfigureAwait(false);
+                    inActivity = false;
                     // Pause cancels a pulse, not a committed result. Stop still cancels the round.
                     if (result is StepResult.Done or StepResult.Partial)
                     {
@@ -710,6 +722,7 @@ public sealed partial class Engine : IAsyncDisposable
                     }
                     else pulse.ThrowIfCancellationRequested();
                     consecutiveErrors = 0;
+                    activityErrorsOnly = true;
                     if (result == StepResult.Review || run.ReviewReason != null)
                     {
                         Pause(run.ReviewReason ?? run.Live.Status, pulse);
@@ -729,9 +742,20 @@ public sealed partial class Engine : IAsyncDisposable
             {
                 faultAt = run.NowMs;
                 run.Release();
+                // A mixed sequence involving input recovery or capture is not a line fault.
+                activityErrorsOnly &= inActivity;
                 if (++consecutiveErrors >= 3)
                 {
+                    lifetime.ThrowIfCancellationRequested();
                     run.Fail(ex is DataError problem ? problem.Key : "task.exception", RecentLog.ExceptionDetail(ex));
+                    if (activityErrorsOnly && !pulse.IsCancellationRequested && activity.TrySkipFaultedLine(run, run.FrameSequence))
+                    {
+                        consecutiveErrors = 0;
+                        faultAt = null;
+                        reset = false;
+                        run.ReviewReason = null;
+                        continue;
+                    }
                     return StepResult.Unavailable;
                 }
                 ReportError(ex);

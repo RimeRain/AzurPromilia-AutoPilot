@@ -405,6 +405,8 @@
   "farmShiny.findReturnFailed": "已保存遇闪记录，未能确认返回起点，已暂停",
   "farmShiny.lineDone": "线路跑完",
   "farmShiny.lineFailed": "线路没能跑完",
+  "farmShiny.lineFault": "线路内部异常，本轮已跳过",
+  "farmShiny.lineExcluded": "线路连续三次内部异常，本次任务不再执行",
   "farmShiny.summary": "清怪点 / 跳过点",
   "farmShiny.lineTooShort": "刷闪线路至少要有起点和一个航点",
   "farmShiny.fly": "飞向下一个点",

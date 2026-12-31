@@ -171,7 +171,7 @@ export type Settings = {
 }
 export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
   findAction?: 'off' | 'skip' | 'pause'
-  fullSearch?: boolean; verifyTeam?: boolean
+  fullSearch?: boolean; verifyTeam?: boolean; ignoreErrors?: boolean
   scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number
 }
 export type ProductionOrder = { recipe: number; quantity: number; high?: boolean }
