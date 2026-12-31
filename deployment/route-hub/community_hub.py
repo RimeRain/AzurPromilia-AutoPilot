@@ -41,7 +41,7 @@ def submit(file: UploadFile, user=Depends(require_user)):
     key, version, sha = m["id"], m["version"], digest(data)
     uid = user["id"]
     item = {name: m[name] for name in ("id", "version", "title", "author", "description", "minHost")}
-    item.update(digest=sha, manifestDigest=manifest, capabilities=p["capabilities"])
+    item.update(digest=sha, manifestDigest=manifest, schemaVersion=p["schemaVersion"], capabilities=p["capabilities"])
     with store() as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT OR IGNORE INTO community_authors VALUES (?,?)", (key, uid))
@@ -114,7 +114,7 @@ def review(sha: str, body: Review, user=Depends(require_admin)):
 
 
 @router.get("/catalog")
-def catalog():
+def catalog(schema: str = "1"):
     packages, blocked = {}, []
     with store() as db:
         for row in db.execute("SELECT id,version,digest,meta,state FROM community_versions WHERE state IN ('approved','blocked')"):
@@ -122,9 +122,18 @@ def catalog():
             if row["state"] == "blocked":
                 blocked.append({k: row[k] for k in ("id", "version", "digest")})
                 continue
+            item = json.loads(row["meta"])
+            # Rows submitted before schema negotiation were validated as v1.
+            version = item.get("schemaVersion", 1)
+            if type(version) is not int or version not in (1, 2) or (version == 2 and schema != "2"):
+                continue
+            if schema == "2":
+                item["schemaVersion"] = version
+            else:
+                item.pop("schemaVersion", None)
             order = tuple(map(int, row["version"].split(".")))
             if key not in packages or order > packages[key][0]:
-                packages[key] = (order, json.loads(row["meta"]))
+                packages[key] = (order, item)
     return {"packages": [item for _, item in packages.values()], "blocked": blocked}
 
 

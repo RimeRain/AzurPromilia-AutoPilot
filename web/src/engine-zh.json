@@ -3,6 +3,7 @@
   "community.schema": "社区插件格式无效或含有不支持的字段",
   "community.digest": "社区插件内容与清单或审核记录不一致",
   "community.permission": "插件声明的权限与所需能力不一致",
+  "community.layerLimit": "已选社区图层超过 128 层或 8192 个点，本插件的图层暂未显示",
   "community.archive": "插件包格式错误或超出大小限制",
   "community.range": "插件参数超出允许范围",
   "community.graph": "插件节点不可达、循环或超出时间限制",

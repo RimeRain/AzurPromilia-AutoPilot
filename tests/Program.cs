@@ -21,6 +21,7 @@ internal static partial class Program
     {
         RoundFaultChecks();
         CommunityChecks();
+        CommunityObservationChecks();
         ExplorationArchiveChecks();
         ExternalRunChecks();
         NotificationChecks();

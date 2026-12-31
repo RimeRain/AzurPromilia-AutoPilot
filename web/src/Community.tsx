@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileArchive, RefreshCw, Star, Copy, Play, Square, ShieldCheck } from 'lucide-react'
+import { FileArchive, RefreshCw, Copy, Play, Square, ShieldCheck } from 'lucide-react'
 import { request } from './bridge'
 import { Dialog, report } from './ui'
 import { mapName, t } from './text'
-import { defaults, initialPresets, validArgs, observationPlan, type Action, type Args, type Outcome, codexCards, copyDraft, initialPanel, type CommunityItem, type CommunityList,
-  type CommunityStart, type CommunityPanel, type CommunityRow, type CommunityState, type Filter } from './communityModel'
+import { defaults, initialPresets, validArgs, observationPlan, type Action, type Args, type Outcome, copyDraft, initialPanel, type CommunityItem, type CommunityList,
+  type CommunityStart, type CommunityPanel, type CommunityRow, type CommunityState } from './communityModel'
+import { CodexBlock, Dashboard } from './CommunityDashboard'
+import { invalidField, type DashboardState } from './communityDashboardModel'
 
 function key(row: CommunityRow) { return { source: row.source, digest: row.item.digest } }
 
@@ -25,9 +27,8 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
 }) {
   const { actions, view } = panel.program
   const [state, edit] = useState<CommunityState>(() => initialPanel(panel))
+  const initial = useRef(state)
   const [draft, pick] = useState(0)
-  const [query, search] = useState('')
-  const [filters, filter] = useState<Filter[]>([])
   const [entry, choose] = useState(Object.keys(actions)[0])
   const [inView, toggle] = useState(Boolean(view))
   const [sets, change] = useState(() => initialPresets(panel))
@@ -43,9 +44,15 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
   useEffect(() => () => {
     if (observing.current || pendingTask.current) void request('communityCancel').catch(report)
   }, [])
-  const watched = state as string[]
   const drafts = state as number[][]
-  const cards = view?.source === 'codex' ? codexCards(panel.entries ?? [], watched, query, filters, view.sort) : []
+  const dashboard = view?.source === 'dashboard' ? view : undefined
+  const board = state as DashboardState
+  const issue = dashboard?.tabs.flatMap(tab => tab.blocks.filter(b => invalidField(b, board[b.key]))
+    .map(block => ({ tab: tab.label, label: block.label })))[0]
+  const applyLayers = dashboard?.layers.length && !preview
+  const stale = dashboard && !savedPanel && panel.state != null && initial.current !== panel.state
+  const dirty = dashboard && state !== (savedPanel ?? initial.current)
+
   const action = actions[entry]
   const profiles = sets[entry] ?? []
   const args = profiles[selected]
@@ -79,7 +86,7 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
     try {
       if (inView) {
         const data = await request('community', { action: 'save', ...key(row), revision: panelRevision, state })
-        if (!action) close()
+        if (!action && !dashboard) close()
         else if ('program' in data) { setPanelRevision(data.revision!); rememberPanel(state) }
       } else if (save) {
         const data = await request('community', { action: 'savePresets', ...key(row), revision, state: sets })
@@ -107,12 +114,16 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
   return <Dialog className="community-panel" title={row.item.title} close={close} busy={busy} focusBody footer={<>
     {busy && observing.current ? <button className="button" onClick={() => void request('communityCancel').catch(report)}>
       <Square size={14}/>{t('community.stop')}</button> : <>
+      {inView && issue ? <small role="alert">{t('community.invalidField', issue)}</small> :
+        inView && !preview && (stale || dirty) && <small role="status">
+          {t(stale ? 'community.staleCodex' : 'community.unsaved')}</small>}
       {preview ? <small>{t(canPreview ? 'community.tryHint' : 'community.preview')}</small> :
         <button className="button" disabled={busy} onClick={close}>{t('common.close')}</button>}
       {!inView && presets && !preview && <button className="button" onClick={() => submit(true)} disabled={busy || invalidSets || saved}>
         {t(saved ? 'community.saved' : 'community.saveSets')}</button>}
-      <button className="button primary" disabled={busy || locked || (preview && !canPreview) || (inView ? savedPanel === state : invalid)}
-        onClick={() => submit()}>{inView ? t(savedPanel === state ? 'community.panelSaved' : 'community.save') :
+      <button className="button primary" disabled={busy || locked || (preview && !canPreview) || (inView ? Boolean(issue) || savedPanel === state : invalid)}
+        onClick={() => submit()}>{inView ? t(busy ? 'community.saving' : savedPanel === state ? 'community.panelSaved' :
+          applyLayers ? 'community.saveApply' : 'community.save') :
         <><Play size={14}/>{t(offersTask ? 'community.prepare' : readsTask ? 'community.reviewTask' : readsScene ? 'community.run' : 'community.calculate')}</>}</button></>}
   </>}>
     {(Object.keys(actions).length > 1 || (view && action)) && <div className="community-options">
@@ -157,6 +168,7 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
             {step.nav?.target && <small>{t('community.target', step.nav.target)}</small>}
             {step.where && Object.entries(step.where).map(([name, value]) =>
               <small key={name}>{t(value ? 'community.seen' : 'community.unseen', { signal: t('community.signal.' + name) })}</small>)}
+            {step.where?.enemyBar && <small>{t('community.enemyHint')}</small>}
           </span>
           <small>{t('community.confirmFrames', { frames: step.frames, seconds: step.ms / 1000, attempts: step.attempts })}</small>
         </div>)}
@@ -222,17 +234,12 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
           onClick={() => void confirmTask()}>{t(offer.target ? 'community.confirmGoto' : 'community.confirmPatrol')}</button>
       </section>}
     </div>}
-    {inView && view && <div className="stack">
-      {view.source === 'codex' ? <>
-        <div className="caption"><input type="search" value={query} placeholder={t('community.search')} onChange={e => search(e.target.value)}/>
-          <small>{t('community.stats', { count: cards.length, total: panel.entries?.length ?? 0, watched: watched.length })}</small></div>
-        <div className="community-options">{view.filters.map(f => <button key={f} aria-pressed={filters.includes(f)} onClick={() =>
-          filter(filters.includes(f) ? filters.filter(i => i !== f) : [...filters.filter(i =>
-            !([f, i].includes('owned') && [f, i].includes('unowned') || [f, i].includes('variant') && [f, i].includes('normal'))), f])}>
-          {t('community.' + f)}</button>)}</div>
-        {!panel.entries?.some(r => r.owned || r.skillCount) && <p>{t('community.emptyCodex')}</p>}
-        {!cards.length && <p>{t('community.noResults')}</p>}
-      </> : <>
+    {view && <div hidden={!inView}>
+      {view.source === 'dashboard' ? <Dashboard view={view} state={board} edit={edit}
+        entries={panel.entries} preview={preview}/> :
+      <div className="stack">{view.source === 'codex' ?
+        <CodexBlock entries={panel.entries} preview={preview} watched={state as string[]} change={edit}
+          options={view.filters} sort={view.sort}/> : <>
         <p>{t('community.draftHint')}</p>
         <div className="community-options">{drafts.map((_, i) => <button key={i} aria-pressed={draft === i}
           onClick={() => pick(i)}>{t('community.draft', { n: i + 1 })}</button>)}
@@ -240,15 +247,7 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
             <Copy size={14}/>{t('community.copy')}</button>
           <button disabled={drafts.length === 1} onClick={() => { edit(drafts.filter((_, i) => i !== draft)); pick(0) }}>{t('common.remove')}</button>
         </div>
-      </>}
-      <div className="community-cards">
-        {view.source === 'codex' ? cards.map(r => <button key={r.id} aria-pressed={watched.includes(r.id)}
-          onClick={() => edit(watched.includes(r.id) ? watched.filter(id => id !== r.id) : [...watched, r.id])}>
-          <img loading="lazy" src={preview ? r.image : 'https://atlas.next.invalid/codex/' + encodeURIComponent(r.image)} alt=""/>
-          <span>{r.name}<small>{r.id} · {r.element}</small>
-            <small>{t('community.progress', { skill: r.skillCount, goal: r.skillGoal, left: r.starBondRemaining })}</small></span>
-          <Star size={16} fill={watched.includes(r.id) ? 'currentColor' : 'none'}/>
-        </button>) : view.groups.map((group, i) => <fieldset className="plugin-options" key={group}><legend>{group}</legend>
+        <div className="community-cards">{view.groups.map((group, i) => <fieldset className="plugin-options" key={group}><legend>{group}</legend>
           {Array.from({ length: view.slots }, (_, j) => {
             const pos = i * view.slots + j
             return <label key={j}>{t('community.slot', { n: j + 1 })}
@@ -259,7 +258,8 @@ export function Panel({ panel, row, close, preview = false, calculate, start, di
               </select></label>
           })}
         </fieldset>)}
-      </div>
+        </div>
+      </>}</div>}
     </div>}
   </Dialog>
 }
@@ -327,6 +327,6 @@ export default function Community({ locked, start, disabled: disabledPlugins }: 
         })}</strong>}
         <small className="community-hash">{confirm.row.item.digest}</small><p>{t('community.' + confirm.action + 'Hint')}</p></div>
     </Dialog>}
-    {open && <Panel {...open} locked={locked} start={start} disabled={disabledPlugins} close={() => display(undefined)}/>}
+    {open && <Panel key={open.row.source + open.row.item.digest} {...open} locked={locked} start={start} disabled={disabledPlugins} close={() => display(undefined)}/>}
   </section>
 }

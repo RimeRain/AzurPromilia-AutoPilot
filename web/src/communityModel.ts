@@ -1,3 +1,4 @@
+import { initialDashboard, type DashboardState, type DashboardView } from './communityDashboardModel.ts'
 import type { CodexEntry } from './model'
 
 export interface CommunityItem {
@@ -7,7 +8,7 @@ export interface CommunityItem {
 export interface CommunityRow { source: 'local' | 'hub'; item: CommunityItem; enabled: boolean; blocked: boolean }
 export type CommunityKey = { source: CommunityRow['source']; digest: string }
 export interface CommunityList { installed: CommunityRow[]; available: CommunityItem[] }
-export type CommunityState = string[] | number[][]
+export type CommunityState = string[] | number[][] | DashboardState
 type Param = { label: string; type: 'integer' | 'boolean'; min?: number; max?: number; default: number | boolean }
 export type Args = Record<string, number | boolean>
 export type Presets = Record<string, Args[]>
@@ -25,7 +26,7 @@ export type Outcome = { status: 'success' | 'partial' | 'confirmation'; values: 
   patrol?: Patrol & { token: string; name: string; points: number; flight: boolean; teleport: boolean
     mapVersion: string; target?: Target<number> | null } | null
   observations?: (SceneObservation | TaskObservation)[] }
-type Signals = Partial<Record<'combat' | 'bossBar' | 'skillHud' | 'mounted' | 'flying' | 'interact', boolean>>
+type Signals = ({ enemyBar: true; combat?: true } | { enemyBar?: never; combat?: boolean }) & Partial<Record<'bossBar' | 'skillHud' | 'mounted' | 'flying' | 'interact', boolean>>
 type SceneNode = { timeoutMs: number | { param: string }; stableFrames?: number; attempts?: number; onTimeout: string }
 type Target<T> = { x: T; y: T; radiusM: T }
 type NavStep = { mapId: string; mapVersion: string; target?: Target<number> }
@@ -88,10 +89,10 @@ export function observationPlan(action: Action, args: Args) {
   return { budget, steps: [...steps.entries()], patrols, destinations, rewards, results }
 }
 export type Filter = 'unowned' | 'owned' | 'unreached' | 'needStarBond' | 'variant' | 'normal' | 'watched'
-export type CommunityView = { source: 'codex'; filters: Filter[]; sort: 'id' | 'missing' | 'name' }
+export type CommunityView = DashboardView | { source: 'codex'; filters: Filter[]; sort: 'id' | 'missing' | 'name' }
   | { source: 'draft'; groups: string[]; slots: number; choices: string[] }
 export interface CommunityPanel {
-  program: { actions: Record<string, Action>; view?: CommunityView; presets?: boolean }
+  program: { schemaVersion?: 1 | 2; actions: Record<string, Action>; view?: CommunityView; presets?: boolean }
   presets?: Presets
   presetRevision?: string
   entries?: CodexEntry[]
@@ -123,7 +124,24 @@ export function validArgs(action: Action, args: Args) {
 
 export function initialPanel(panel: CommunityPanel): CommunityState {
   const view = panel.program.view
-  return panel.state ?? (view?.source === 'draft' ? [Array(view.slots * view.groups.length).fill(0)] : [])
+  if (view?.source === 'dashboard') {
+    if (panel.state == null) return initialDashboard(view)
+    if (!panel.entries) return panel.state
+    const available = new Set(panel.entries.map(entry => entry.id))
+    // Keep the original reference unless the next explicit save will remove stale watches.
+    let state = panel.state as DashboardState
+    for (const { blocks } of view.tabs) for (const block of blocks) {
+      if (block.kind !== 'codex') continue
+      const watched = state[block.key] as string[]
+      const valid = watched.filter(id => available.has(id))
+      if (valid.length === watched.length) continue
+      if (state === panel.state) state = { ...state }
+      state[block.key] = valid
+    }
+    return state
+  }
+  if (panel.state != null) return panel.state
+  return view?.source === 'draft' ? [Array(view.slots * view.groups.length).fill(0)] : []
 }
 
 export function codexCards(rows: CodexEntry[], watched: string[], query: string, filters: Filter[], sort: string) {
@@ -141,4 +159,12 @@ export function codexCards(rows: CodexEntry[], watched: string[], query: string,
 
 export function copyDraft(drafts: number[][], index: number) {
   return [...drafts, [...drafts[index]]]
+}
+
+export function toggleFilter(filters: Filter[], key: Filter) {
+  if (filters.includes(key)) return filters.filter(f => f !== key)
+  const opposite: Partial<Record<Filter, Filter>> = {
+    owned: 'unowned', unowned: 'owned', variant: 'normal', normal: 'variant',
+  }
+  return [...filters.filter(f => f !== opposite[key]), key]
 }

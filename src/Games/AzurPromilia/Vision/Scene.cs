@@ -15,6 +15,8 @@ public sealed record Scene(
     public string? CardReview { get; init; }
     public bool Transition => Page == "ap.loading";
     public bool InCombat => Hits.ContainsKey("combat");
+    // Combat text can also set the combat hit without a visible health bar.
+    internal bool EnemyBarVisible { get; init; }
     public bool HatchResult => Hits.ContainsKey("resultClose") && Hits.ContainsKey("resultTools");
     public int HomeFreeSlots => MillView.FreeSlots(Hits.ContainsKey("idleSlot0"), Hits.ContainsKey("idleSlot1"),
         Hits.ContainsKey("idleSlot2"), Hits.ContainsKey("idleSlot3"));

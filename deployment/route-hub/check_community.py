@@ -60,6 +60,9 @@ def main():
     for key in WORLD_SIGNALS:
         example = copy.deepcopy(signals)
         example["actions"]["battle"]["nodes"]["check"]["where"] = {key: True}
+        if key == "enemyBar":
+            reject(lambda: validate(meta, example), "community.schema")
+            example["schemaVersion"] = 2
         validate(meta, example)
     for name in api()["interfaces"]:
         spec = api(name)

@@ -17,6 +17,8 @@ public sealed class CommunityShelf(string root)
         ? JsonFile.Read<Index>(Path.Combine(root, "index.json")) : new([], new([], []));
 
     public CommunityItem[] Available => _index.Catalog.Packages;
+    public IEnumerable<CommunityInstall> Enabled(string capability) => _index.Installed.Where(i =>
+        i.Enabled && !Blocked(i) && i.Item.Capabilities.Contains(capability));
     public bool Blocked(CommunityInstall row) => _index.Catalog.Blocked.Any(b =>
         b.Digest == row.Item.Digest || row.Source == "hub" && b.Id == row.Item.Id && b.Version == row.Item.Version);
 
@@ -48,9 +50,9 @@ public sealed class CommunityShelf(string root)
             CommunityArchive.ValidVersion(item.Version) && CommunityArchive.ValidVersion(item.MinHost) &&
             item.MinHost != "0.0.0" && CommunityArchive.Label(item.Title) && CommunityArchive.Label(item.Author) &&
             CommunityArchive.Label(item.Description, 500) && PackFiles.IsHash(item.Digest) &&
-            PackFiles.IsHash(item.ManifestDigest) && item.Capabilities is { Length: <= 9 } && item.Capabilities.Distinct().Count() == item.Capabilities.Length
+            PackFiles.IsHash(item.ManifestDigest) && item.Capabilities is { Length: <= 16 } && item.Capabilities.Distinct().Count() == item.Capabilities.Length
             && item.Capabilities.All(c => c is "scene.read" or "nav.read" or "task.patrol" or "nav.goto" or "task.read"
-                or "task.daily" or "task.mail" or "codex.read" or "state.write");
+                or "task.daily" or "task.mail" or "codex.read" or "state.write" or "map.layer");
         if (value.Packages == null || value.Blocked == null || !value.Packages.All(Valid) ||
             value.Packages.DistinctBy(i => i.Id).Count() != value.Packages.Length ||
             value.Packages.DistinctBy(i => i.Digest).Count() != value.Packages.Length ||

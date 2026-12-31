@@ -6,9 +6,9 @@ using static Apap.Core.CommunityArchive;
 namespace Apap.Games.AzurPromilia;
 
 // A manual program can request one built-in job. Only the host can start it after confirmation.
-public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, JsonElement> Actions, JsonElement? View, bool Presets = false)
+public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, JsonElement> Actions, JsonElement? View, bool Presets = false, int SchemaVersion = 1)
 {
-    private static void Require(bool valid, string reason = "community.schema")
+    internal static void Require(bool valid, string reason = "community.schema")
     {
         if (!valid) throw new DataError(reason);
     }
@@ -24,7 +24,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
         }
     }
 
-    private static string[] List(JsonElement value, int limit)
+    internal static string[] List(JsonElement value, int limit)
     {
         Require(value.GetArrayLength() > 0 && value.GetArrayLength() <= limit);
         var items = value.EnumerateArray().Select(i => i.GetString()!).ToArray();
@@ -36,9 +36,10 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
     {
         try
         {
-            Require(p.GetProperty("schemaVersion").GetInt32() == 1);
+            int schemaVersion = p.GetProperty("schemaVersion").GetInt32();
+            Require(schemaVersion is 1 or 2);
             var permissions = p.GetProperty("capabilities");
-            var caps = permissions.GetArrayLength() == 0 ? Array.Empty<string>() : List(permissions, 9);
+            var caps = permissions.GetArrayLength() == 0 ? Array.Empty<string>() : List(permissions, 16);
             var required = new HashSet<string>();
             var keys = new List<string> { "schemaVersion", "capabilities" };
             bool presets = p.TryGetProperty("presets", out var option);
@@ -47,9 +48,12 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
             {
                 keys.Add("view");
                 required.Add("state.write");
-                bool codex = view.GetProperty("source").GetString() == "codex";
-                if (codex)
+                var source = view.GetProperty("source").GetString();
+                if (source == "dashboard" && schemaVersion == 2)
+                    CommunityDashboard.Validate(view, required);
+                else if (source == "codex")
                 {
+                    required.Add("codex.read");
                     Exact(view, "source", "filters", "sort");
                     Require(List(view.GetProperty("filters"), 7).All(f => f is "unowned" or "owned" or "unreached"
                         or "needStarBond" or "variant" or "normal" or "watched"));
@@ -58,11 +62,10 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
                 else
                 {
                     Exact(view, "source", "groups", "slots", "choices");
-                    Require(view.GetProperty("source").GetString() == "draft" && view.GetProperty("slots").GetInt32() is >= 1 and <= 4);
+                    Require(source == "draft" && view.GetProperty("slots").GetInt32() is >= 1 and <= 4);
                     List(view.GetProperty("groups"), 16);
                     List(view.GetProperty("choices"), 32);
                 }
-                if (codex) required.Add("codex.read");
             }
             if (p.TryGetProperty("actions", out var all))
             {
@@ -89,9 +92,9 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
                 actions.Add("main", p);
             }
             Exact(p, [.. keys]);
-            foreach (var action in actions.Values) ValidateAction(action, required, actions);
+            foreach (var action in actions.Values) ValidateAction(action, required, actions, schemaVersion);
             Require(required.SetEquals(caps), "community.permission");
-            return new(caps, actions, view.ValueKind == JsonValueKind.Undefined ? null : view, presets);
+            return new(caps, actions, view.ValueKind == JsonValueKind.Undefined ? null : view, presets, schemaVersion);
         }
         catch (Exception e) when (e is InvalidOperationException or FormatException or KeyNotFoundException or ArgumentException)
         { throw new DataError("community.schema", e); }
@@ -247,12 +250,14 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
     private sealed record Reading(int Attempt = 0, SceneResult? Scene = null, TaskResult? Task = null);
 
     // A null reading checks every possible value on import. A missing result is a real reading with no payload.
-    private static Interval Reference(JsonElement e, JsonElement source, Dictionary<string, JsonElement> actions, Reading? reading)
+    private static Interval Reference(JsonElement e, JsonElement source, Dictionary<string, JsonElement> actions,
+        Reading? reading, int schemaVersion)
     {
         var op = source.GetProperty("op").GetString();
         var field = e.GetProperty("field").GetString();
         bool task = op == "task.result";
-        bool locate = op == "nav.locate" && source.TryGetProperty("target", out _);
+        bool locate = op == "nav.locate";
+        bool targeted = locate && source.TryGetProperty("target", out _);
         Require(task || op is "scene.wait" or "scene.select" or "scene.match" or "nav.locate");
         bool reward = task && actions[source.GetProperty("action").GetString()!].GetProperty("nodes")
             .GetProperty(source.GetProperty("node").GetString()!).GetProperty("op").GetString() is "task.daily" or "task.mail";
@@ -263,7 +268,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
             return reading == null ? new(0, 1, true) : value ? new(1, 1, true) : new(0, 0, true);
         }
         if (field == "available") return Flag(result != null || reading?.Scene != null);
-        if (field == "matched" && (locate || op == "scene.match")) return Flag(reading?.Scene?.Matched == true);
+        if (field == "matched" && (targeted || op == "scene.match")) return Flag(reading?.Scene?.Matched == true);
         if (field == "received" && reward) return Flag(result?.Received == true);
         if (field == "nothingToClaim" && reward) return Flag(result?.Received == false);
         if (field == "attempt" && !task)
@@ -275,7 +280,9 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
         int fallback = e.GetProperty("fallback").GetInt32();
         double? number = field switch
         {
-            "distanceM" when locate => reading?.Scene?.Location?.DistanceM,
+            "distanceM" when targeted => reading?.Scene?.Location?.DistanceM,
+            "x" when locate && schemaVersion == 2 => reading?.Scene?.Location?.X,
+            "y" when locate && schemaVersion == 2 => reading?.Scene?.Location?.Y,
             "durationSec" when task => result?.DurationMs / 1000d,
             "retry" when task => result?.Retry,
             "count" when task => result?.Count,
@@ -285,8 +292,15 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
         };
         int max = field == "retry" ? 5 : int.MaxValue;
         if (reading == null) return new(Math.Min(0, fallback), Math.Max(max, fallback));
-        int n = number is >= 0 && number <= max ? (int)Math.Ceiling(number.Value) : fallback;
+        int n = IntegerResult(field!, number, max, fallback);
         return new(n, n);
+    }
+
+    internal static int IntegerResult(string field, double? number, int max, int fallback)
+    {
+        if (number is not >= 0 || number > max) return fallback;
+        return field is "x" or "y" ? (int)Math.Round(number.Value, MidpointRounding.AwayFromZero)
+            : (int)Math.Ceiling(number.Value);
     }
 
     private static int Limit(JsonElement node, string key)
@@ -296,7 +310,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
         return value.GetInt32();
     }
 
-    private static Dictionary<SceneResult, string> Routes(JsonElement node, out Dictionary<string, bool>? where)
+    private static Dictionary<SceneResult, string> Routes(JsonElement node, int schemaVersion, out Dictionary<string, bool>? where)
     {
         where = null;
         string? op = node.GetProperty("op").GetString();
@@ -323,14 +337,15 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
             }
             Exact(node, [.. fields, "where", "onMatch"]);
             where = new();
-            foreach (var (name, value) in Fields(node.GetProperty("where"), WorldSignals.Length))
+            foreach (var (name, value) in Fields(node.GetProperty("where"), WorldSignals.Length + 1))
             {
-                Require(WorldSignals.Contains(name) && Typed(value, "boolean"));
+                Require(name == "enemyBar" ? schemaVersion == 2 && value.ValueKind == JsonValueKind.True
+                    : WorldSignals.Contains(name) && Typed(value, "boolean"));
                 where.Add(name, value.GetBoolean());
             }
             bool flying = where.GetValueOrDefault("flying");
             Require(where.Count > 0 && (!flying || where.GetValueOrDefault("mounted", true)));
-            Require(!where.GetValueOrDefault("bossBar") || where.GetValueOrDefault("combat", true));
+            Require(where.GetValueOrDefault("combat", true) || !(where.GetValueOrDefault("bossBar") || where.ContainsKey("enemyBar")));
             Require(!where.GetValueOrDefault("skillHud") || !(flying || where.GetValueOrDefault("mounted")));
             routes.Add(new("ap.world", true), node.GetProperty("onMatch").GetString()!);
             return routes;
@@ -348,11 +363,13 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
                 routes.Add(new(route.Name), route.Value.GetString()!);
             Require(routes.Count >= 2);
         }
-        Require(routes.Keys.All(r => r.Page is "ap.world" or "ap.menu" or "ap.map" or "ap.region"));
+        Require(routes.Keys.All(r => r.Page is "ap.world" or "ap.menu" or "ap.map" or "ap.region" ||
+            schemaVersion == 2 && r.Page is "ap.mail" or "ap.daily" or "ap.title"));
         return routes;
     }
 
-    private static void ValidateAction(JsonElement action, HashSet<string> required, Dictionary<string, JsonElement> actions)
+    private static void ValidateAction(JsonElement action, HashSet<string> required, Dictionary<string, JsonElement> actions,
+        int schemaVersion)
     {
         var parameters = action.GetProperty("parameters");
         foreach (var (_, p) in Fields(parameters, 32))
@@ -428,7 +445,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
                 graph[key] = (0, [node.GetProperty("onTrue").GetString()!, node.GetProperty("onFalse").GetString()!]);
                 continue;
             }
-            var routes = Routes(node, out _);
+            var routes = Routes(node, schemaVersion, out _);
             if (op == "nav.locate") Location(node, parameters);
             required.Add(op == "nav.locate" ? "nav.read" : "scene.read");
             Limit(node, "stableFrames");
@@ -470,7 +487,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
             {
                 string id = e.GetProperty("ref").GetString()!;
                 Require(prior.Contains(id), "community.graph");
-                return Reference(e, nodes.GetProperty(id), actions, null);
+                return Reference(e, nodes.GetProperty(id), actions, null, schemaVersion);
             }
             var node = nodes.GetProperty(key);
             if (node.GetProperty("op").GetString() == "branch")
@@ -521,7 +538,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
         Interval Read(JsonElement e)
         {
             string id = e.GetProperty("ref").GetString()!;
-            return Reference(e, nodes.GetProperty(id), Actions, readings[id]);
+            return Reference(e, nodes.GetProperty(id), Actions, readings[id], SchemaVersion);
         }
         for (int i = 0; i < nodes.GetPropertyCount(); i++)
         {
@@ -563,7 +580,7 @@ public sealed record CommunityProgram(string[] Capabilities, Dictionary<string, 
             var time = node.GetProperty("timeoutMs");
             int ms = time.ValueKind == JsonValueKind.Number ? time.GetInt32() :
                 args.GetProperty(time.GetProperty("param").GetString()!).GetInt32();
-            var routes = Routes(node, out var where);
+            var routes = Routes(node, SchemaVersion, out var where);
             var request = new SceneRequest([.. routes.Keys.Select(r => r.Page).Distinct()], ms,
                 location != null ? 2 : Limit(node, "stableFrames"), where, node.TryGetProperty("onMismatch", out _), location);
             int attempts = Limit(node, "attempts");

@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react'
 
+const labelsByKey = COMMUNITY_LABELS
+function permissions(caps) {
+  return caps.map(cap => {
+    const label = labelsByKey['community.' + cap]
+    return label ? `${label} (${cap})` : cap
+  }).join(' / ') || labelsByKey['community.noAccess']
+}
+
 const status = { pending: '待审核', rejected: '已拒绝', approved: '已上架', withdrawn: '已撤回', blocked: '已封禁' }
 const labels = { approved: '通过', rejected: '拒绝', withdrawn: '撤回', blocked: '封禁' }
 const transitions = { pending: ['approved', 'rejected', 'blocked'], approved: ['withdrawn', 'blocked'], withdrawn: ['blocked'] }
@@ -47,8 +55,8 @@ export default function CommunityReview({ api, admin, run, busy, close }) {
     <div className="panel adminbox community-review">
       {error || (!queue.items.length && <p>暂无投稿。通过审核的版本可在客户端插件管理页刷新目录后安装。</p>)}
       {queue.items.map(item => <section key={item.digest}>
-        <div className="caption"><strong>{item.title} · {item.version}</strong> {status[item.state]}</div>
-        <p>{item.id} · 投稿账号 #{item.owner} · 最低版本 {item.minHost} · {item.capabilities.join(' / ') || '无需额外权限'}</p>
+        <div className="caption"><strong>{item.title} · {item.version}</strong> · schema v{item.schemaVersion ?? 1} · {status[item.state]}</div>
+        <p>{item.id} · 投稿账号 #{item.owner} · 最低版本 {item.minHost} · {permissions(item.capabilities)}</p>
         <p>{item.description}</p>
         <small>{item.digest}</small>
         {item.reason && <p>审核意见 · {item.reason}</p>}

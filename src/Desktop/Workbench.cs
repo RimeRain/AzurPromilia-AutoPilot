@@ -204,6 +204,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _log.OnAdded += ObserveSpecialAlert;
         StartQuickCaptureWriter();
         _chestViewWriter = Task.Run(WriteChestViewsAsync);
+        LoadCommunityLayers();
         LoadOverlay();
         ExpirePatrolHistory();
         _recordCleanup = Task.WhenAll(

@@ -1,4 +1,4 @@
-"""Offline author tool and the hub's v1 validator. Standard library only."""
+"""Offline author tool and the hub's shared validator. Standard library only."""
 import argparse
 import hashlib
 import io
@@ -16,16 +16,20 @@ VERSION = r"(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}"
 IDENT = r"[a-zA-Z][a-zA-Z0-9_]{0,31}"
 RESERVED = {"completed", "status", "error", "duration", "count", "total", "constructor", "prototype"}
 FILTERS = {"unowned", "owned", "unreached", "needStarBond", "variant", "normal", "watched"}
-PAGES = {"ap.world", "ap.menu", "ap.map", "ap.region"}
-WORLD_SIGNALS = {"combat", "bossBar", "skillHud", "mounted", "flying", "interact"}
+BASE_PAGES = {"ap.world", "ap.menu", "ap.map", "ap.region"}
+EXTRA_PAGES = {"ap.mail", "ap.daily", "ap.title"}
+PAGES = BASE_PAGES | EXTRA_PAGES
+BASE_SIGNALS = {"combat", "bossBar", "skillHud", "mounted", "flying", "interact"}
+WORLD_SIGNALS = BASE_SIGNALS | {"enemyBar"}
+COORDINATES = ("x", "y")
 MAPS = ("sprout-valley", "felis")
 TASK_STATES = ("done", "partial", "unavailable", "failed", "stopped", "missing")
 REWARDS = ("task.daily", "task.mail")
 REF_FIELDS = {"scene.wait": ["available", "attempt"], "scene.select": ["available", "attempt"],
               "scene.match": ["available", "attempt", "matched"],
-              "nav.locate": ["available", "attempt", "matched", "distanceM"],
+              "nav.locate": ["available", "attempt", "matched", "distanceM", *COORDINATES],
               "task.result": ["available", "durationSec", "retry", "count", "total", "skipped", "received", "nothingToClaim"]}
-FALLBACK_FIELDS = ("durationSec", "retry", "count", "total", "skipped", "distanceM")
+FALLBACK_FIELDS = ("durationSec", "retry", "count", "total", "skipped", "distanceM", *COORDINATES)
 OPS = {"add": lambda x, y: x + y, "sub": lambda x, y: x - y, "mul": lambda x, y: x * y,
        "min": min, "max": max, "ceilDiv": lambda x, y: -(-x // y), "gte": lambda x, y: x >= y}
 
@@ -65,12 +69,12 @@ def integer(value):
     return type(value) is int and -2147483648 <= value <= 2147483647
 
 
-def reference(e, path, prior, nodes, actions):
+def reference(e, path, prior, nodes, actions, version=1):
     key = e["ref"]
     check(isinstance(key, str) and key in prior, path + ".ref", "graph")
     source = nodes[key]
     op, field = source["op"], e.get("field")
-    check(field in REF_FIELDS.get(op, ()), path + ".field")
+    check(field in REF_FIELDS.get(op, ()) and (version == 2 or field not in COORDINATES), path + ".field")
     if op == "nav.locate" and field in ("matched", "distanceM"):
         check("target" in source, path + ".field")
     if op == "task.result":
@@ -153,7 +157,8 @@ def result_routes(node, params, path, actions):
     return list(obj(node["routes"], path + ".routes", *TASK_STATES).values())
 
 
-def action(a, actions, named=False):
+def action(a, actions, named=False, version=1):
+    pages = PAGES if version == 2 else BASE_PAGES
     extra = []
     if named and "outputLabels" in a:
         extra.append("outputLabels")
@@ -213,7 +218,7 @@ def action(a, actions, named=False):
                 targets = location(node, params, path, limits)
             elif op == "scene.wait":
                 obj(node, path, "op", "page", "timeoutMs", "onMatch", "onTimeout", *limits)
-                check(isinstance(node["page"], str) and node["page"] in PAGES, path + ".page")
+                check(isinstance(node["page"], str) and node["page"] in pages, path + ".page")
                 targets = [node["onMatch"]]
             elif op == "scene.match":
                 other = "onMismatch" in node
@@ -222,8 +227,10 @@ def action(a, actions, named=False):
                 where = obj(node["where"], path + ".where")
                 check(where, path + ".where")
                 for signal, expected in where.items():
-                    check(signal in WORLD_SIGNALS and type(expected) is bool, path + ".where." + signal)
-                for signal, implied in (("flying", "mounted"), ("bossBar", "combat")):
+                    valid = version == 2 and expected is True if signal == "enemyBar" else (
+                        signal in BASE_SIGNALS and type(expected) is bool)
+                    check(valid, path + ".where." + signal)
+                for signal, implied in (("flying", "mounted"), ("bossBar", "combat"), ("enemyBar", "combat")):
                     check(not where.get(signal) or where.get(implied, True), path + ".where." + implied)
                 check(not where.get("skillHud") or not (where.get("mounted") or where.get("flying")),
                       path + ".where.skillHud")
@@ -235,7 +242,7 @@ def action(a, actions, named=False):
                 check(op == "scene.select", path + ".op")
                 obj(node, path, "op", "routes", "timeoutMs", "onTimeout", *limits)
                 routes = obj(node["routes"], path + ".routes")
-                check(len(routes) >= 2 and routes.keys() <= PAGES, path + ".routes")
+                check(len(routes) >= 2 and routes.keys() <= pages, path + ".routes")
                 targets = list(routes.values())
             for field in limits:
                 check(integer(node[field]) and 1 <= node[field] <= 3, path + "." + field, "range")
@@ -265,7 +272,7 @@ def action(a, actions, named=False):
         node, path = nodes[key], "nodes." + key
 
         def read(e, field):
-            return reference(e, field, prior[key], nodes, actions)
+            return reference(e, field, prior[key], nodes, actions, version)
 
         if node["op"] == "finish":
             for name, v in node["values"].items():
@@ -279,6 +286,98 @@ def action(a, actions, named=False):
     return required
 
 
+BLOCK_FIELDS = {
+    "toggle": ("initial",), "number": ("min", "max", "initial"), "text": ("initial",),
+    "select": ("choices", "initial"), "checklist": ("choices",), "queue": ("choices",),
+    "table": ("columns", "rows"), "note": ("text",), "codex": (), "map": (),
+}
+
+
+def dashboard_id(value, path, seen):
+    check(isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", value) and value not in seen, path)
+    seen.add(value)
+
+
+def dashboard_block(block, path, keys):
+    kind = obj(block, path).get("kind")
+    check(isinstance(kind, str) and kind in BLOCK_FIELDS, path + ".kind")
+    obj(block, path, "kind", "label", "key", *BLOCK_FIELDS[kind])
+    dashboard_id(block["key"], path + ".key", keys)
+    label(block["label"], path + ".label")
+    initial = block.get("initial")
+    if kind == "toggle":
+        check(type(initial) is bool, path + ".initial")
+    elif kind == "number":
+        check(all(integer(block[k]) for k in BLOCK_FIELDS[kind])
+              and 0 <= block["min"] <= initial <= block["max"] <= 1000000, path, "range")
+    elif kind == "text" and initial != "":
+        label(initial, path + ".initial")
+    elif kind in ("select", "queue", "checklist"):
+        choices = unique(block["choices"], path + ".choices", 32 if kind == "select" else 128)
+        for choice in choices:
+            label(choice, path + ".choices")
+        if kind == "select":
+            check(integer(initial) and 0 <= initial < len(choices), path + ".initial", "range")
+    elif kind == "table":
+        columns = unique(block["columns"], path + ".columns", 8)
+        for column in columns:
+            label(column, path + ".columns")
+        rows = block["rows"]
+        check(isinstance(rows, list) and 1 <= len(rows) <= 512, path + ".rows")
+        for i, row in enumerate(rows):
+            check(isinstance(row, list) and len(row) == len(columns), f"{path}.rows[{i}]")
+            for j, cell in enumerate(row):
+                label(cell, f"{path}.rows[{i}][{j}]")
+    elif kind == "note":
+        label(block["text"], path + ".text", 500)
+    return kind
+
+
+def dashboard_layers(layers):
+    ids, total = set(), 0
+    minimum = {"pins": 1, "line": 2, "area": 3}
+    for i, layer in enumerate(layers):
+        path = f"view.layers[{i}]"
+        obj(layer, path, "id", "label", "mapId", "mapVersion", "color", "kind", "points")
+        dashboard_id(layer["id"], path + ".id", ids)
+        label(layer["label"], path + ".label")
+        label(layer["mapVersion"], path + ".mapVersion")
+        check(layer["mapId"] in MAPS, path + ".mapId")
+        check(isinstance(layer["color"], str) and re.fullmatch(r"#[0-9a-fA-F]{6}", layer["color"]), path + ".color")
+        kind, points = layer["kind"], layer["points"]
+        check(isinstance(kind, str) and kind in minimum, path + ".kind")
+        check(isinstance(points, list) and minimum[kind] <= len(points) <= 4096 - total, path + ".points")
+        total += len(points)
+        for j, pair in enumerate(points):
+            check(isinstance(pair, list) and len(pair) == 2
+                  and all(type(v) in (int, float) and 0 <= v <= 32768 for v in pair), f"{path}.points[{j}]", "range")
+
+
+def dashboard(view):
+    obj(view, "view", "source", "tabs", "layers")
+    tabs, layers = view["tabs"], view["layers"]
+    check(isinstance(tabs, list) and 1 <= len(tabs) <= 8, "view.tabs")
+    check(isinstance(layers, list) and len(layers) <= 64, "view.layers")
+    keys, required, maps = set(), {"state.write"}, 0
+    for i, tab in enumerate(tabs):
+        path = f"view.tabs[{i}]"
+        obj(tab, path, "label", "blocks")
+        label(tab["label"], path + ".label")
+        blocks = tab["blocks"]
+        check(isinstance(blocks, list) and 1 <= len(blocks) <= 16, path + ".blocks")
+        for j, block in enumerate(blocks):
+            kind = dashboard_block(block, f"{path}.blocks[{j}]", keys)
+            if kind == "map":
+                maps += 1
+            elif kind == "codex":
+                required.add("codex.read")
+    check(maps == int(bool(layers)), "view.layers")
+    if layers:
+        dashboard_layers(layers)
+        required.add("map.layer")
+    return required
+
+
 def validate(m, p, public=False):
     obj(m, FILES[0], "id", "version", "title", "author", "description", "type", "game", "minHost", "mapId", "locale", "files")
     for key in ("id", "version", "minHost", "author", "title", "description"):
@@ -288,14 +387,17 @@ def validate(m, p, public=False):
     check(m["game"] == "azur-promilia" and m["type"] == "plugin" and m["locale"] == "zh-CN"
           and m["mapId"] == "" and all(re.fullmatch(VERSION, m[k]) for k in ("version", "minHost")), FILES[0])
     check(not public or (m["minHost"] != "0.0.0" and not m["id"].startswith("example.")), "minHost/id", "localOnly")
-    check(obj(p, FILES[1]).get("schemaVersion") == 1 and type(p["schemaVersion"]) is int, "schemaVersion")
-    caps = set() if p.get("capabilities") == [] else unique(p.get("capabilities"), "capabilities", 9)
+    version = obj(p, FILES[1]).get("schemaVersion")
+    check(integer(version) and version in (1, 2), "schemaVersion")
+    caps = set() if p.get("capabilities") == [] else unique(p.get("capabilities"), "capabilities", 10 if version == 2 else 9)
     keys = ["schemaVersion", "capabilities"]
     required = set()
     if "view" in p:
         keys.append("view")
         v = obj(p["view"], "view")
-        if v.get("source") == "codex":
+        if version == 2 and v.get("source") == "dashboard":
+            required = dashboard(v)
+        elif v.get("source") == "codex":
             obj(v, "view", "source", "filters", "sort")
             check(unique(v["filters"], "filters", 7) <= FILTERS and v["sort"] in ("id", "name", "missing"), "view")
             required = {"codex.read", "state.write"}
@@ -317,12 +419,13 @@ def validate(m, p, public=False):
             check(obj(a, key).get("sources") == ["manual"], key)
             label(a.get("label"), key)
             try:
-                required.update(action({k: val for k, val in a.items() if k not in ("sources", "label")}, p["actions"], True))
+                body = {k: val for k, val in a.items() if k not in ("sources", "label")}
+                required.update(action(body, p["actions"], named=True, version=version))
             except ValueError as exc:
                 code, _, field = str(exc).partition(" · ")
                 raise ValueError(f"{code} · actions.{key}.{field}") from exc
     elif "view" not in p:
-        required.update(action({k: val for k, val in p.items() if k not in keys}, {"main": p}))
+        required.update(action({k: val for k, val in p.items() if k not in keys}, {"main": p}, version=version))
         keys.extend(["entry", "nodes", "parameters", "outputs"])
     obj(p, FILES[1], *keys)
     check(caps == required, "capabilities (expected " + json.dumps(sorted(required)) + ")", "permission")
@@ -379,7 +482,7 @@ def build(folder):
 
 
 TEMPLATES = ("material-plan", "codex-list", "home-drafts", "world-ready", "scene-guide", "world-signals",
-             "map-check", "patrol-request", "goto-check", "patrol-followup", "reward-check")
+             "map-check", "patrol-request", "goto-check", "patrol-followup", "reward-check", "dashboard-map")
 
 
 def docs():
@@ -504,7 +607,7 @@ def probe(image, host):
     obj(result, "probe", "page", "signals")
     signals = result["signals"]
     check((result["page"] is None and signals is None) or
-          (result["page"] == "ap.world" and isinstance(signals, dict) and signals.keys() == WORLD_SIGNALS
+          (result["page"] == "ap.world" and isinstance(signals, dict) and signals.keys() in (BASE_SIGNALS, WORLD_SIGNALS)
            and all(type(v) is bool for v in signals.values())), "signals", "probe")
     return result
 
@@ -516,17 +619,32 @@ def api(name=None):
     catalog = {}
     for kind, field in (("node", "op"), ("view", "source")):
         for spec in defs[kind]["oneOf"]:
+            if "$ref" in spec:
+                spec = defs[spec["$ref"].split("/")[-1]]
             key = spec["properties"][field]["const"]
             if kind == "view":
                 key = "view." + key
             permissions = {"view.codex": ["codex.read", "state.write"], "view.draft": ["state.write"],
-                           "nav.locate": ["nav.read"], "task.patrol": ["task.patrol"],
+                           "view.dashboard": ["state.write"], "nav.locate": ["nav.read"], "task.patrol": ["task.patrol"],
                            "nav.goto": ["nav.goto"], "task.result": ["task.read"], **{op: [op] for op in REWARDS}}
             catalog[key] = (spec, permissions.get(key, ["scene.read"] if key.startswith("scene.") else []))
     catalog["expression"] = (defs["expression"], [])
+
+    def details(key, perms):
+        info = {"capabilities": perms}
+        if key == "view.dashboard":
+            info.update(schemaVersion=2, conditionalCapabilities={"codex": "codex.read", "map": "map.layer"})
+        elif key in ("scene.wait", "scene.select"):
+            info["v2Pages"] = sorted(EXTRA_PAGES)
+        elif key == "scene.match":
+            info["v2Signals"] = {"enemyBar": {"const": True, "excludes": {"combat": False}, "missing": "wait"}}
+        elif key in ("nav.locate", "expression"):
+            info["v2Coordinates"] = {"fields": COORDINATES, "rounding": "nearestAwayFromZero", "missing": "fallback"}
+        return info
+
     if name is None:
-        return {"schemaVersion": 1, "sources": ["manual"], "templates": TEMPLATES,
-                "interfaces": {k: {"capabilities": perms} for k, (_, perms) in catalog.items()},
+        return {"schemaVersion": 2, "schemaVersions": [1, 2], "sources": ["manual"], "templates": TEMPLATES,
+                "interfaces": {k: details(k, perms) for k, (_, perms) in catalog.items()},
                 "functions": list(OPS), "pages": sorted(PAGES), "worldSignals": sorted(WORLD_SIGNALS),
                 "maps": MAPS, "taskStates": TASK_STATES, "maxWaitMs": 30000,
                 "referenceFields": REF_FIELDS, "requiresFallback": FALLBACK_FIELDS}
@@ -548,8 +666,8 @@ def api(name=None):
                 include(child)
 
     include(spec)
-    template = {"view.codex": "codex-list", "view.draft": "home-drafts", "scene.wait": "world-ready",
-                "scene.select": "scene-guide", "scene.match": "world-signals",
+    template = {"view.dashboard": "dashboard-map", "view.codex": "codex-list", "view.draft": "home-drafts",
+                "scene.wait": "world-ready", "scene.select": "scene-guide", "scene.match": "world-signals",
                 "nav.locate": "map-check", "task.patrol": "patrol-request",
                 "nav.goto": "goto-check", "task.result": "goto-check",
                 **{op: "reward-check" for op in REWARDS}}.get(name, "material-plan")
@@ -560,7 +678,7 @@ def api(name=None):
         example = {"fn": "ceilDiv", "left": 93, "right": 8}
     else:
         example = next(n for a in entries(program).values() for n in a["nodes"].values() if n["op"] == name)
-    return {"name": name, "capabilities": permissions, "template": template, "example": example,
+    return {"name": name, **details(name, permissions), "template": template, "example": example,
             "schema": {"$schema": schema["$schema"], **spec, "$defs": referenced}}
 
 

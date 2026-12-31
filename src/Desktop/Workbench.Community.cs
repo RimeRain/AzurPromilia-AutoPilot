@@ -133,11 +133,12 @@ internal sealed partial class Workbench
         if (action == "refresh")
         {
             byte[] raw;
-            try { raw = await CommunityWeb.GetByteArrayAsync("catalog", cancel).ConfigureAwait(false); }
+            try { raw = await CommunityWeb.GetByteArrayAsync("catalog?schema=2", cancel).ConfigureAwait(false); }
             catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound)
             { throw new DataError("community.offline", error); }
             var catalog = JsonSerializer.Deserialize<CommunityCatalog>(raw, JsonFile.Options) ?? throw new DataError("community.schema");
             shelf.Refresh(catalog);
+            LoadCommunityLayers(shelf);
             _communityResults.RemoveAll(receipt => shelf.Blocked(receipt.Offer.Package));
             return shelf.List();
         }
@@ -161,8 +162,12 @@ internal sealed partial class Workbench
         operation.Version = row.Item.Version;
         if (action is "disable" or "remove")
         {
-            if (action == "remove") shelf.Remove(row);
-            else shelf.Select(row, false);
+            try
+            {
+                if (action == "remove") shelf.Remove(row);
+                else shelf.Select(row, false);
+            }
+            finally { if (row.Item.Capabilities.Contains("map.layer")) LoadCommunityLayers(shelf); }
             ForgetResults(row);
             return shelf.List();
         }
@@ -174,19 +179,21 @@ internal sealed partial class Workbench
         if (action == "enable")
         {
             shelf.Select(row, true);
+            LoadCommunityLayers(shelf);
             ForgetResults(row);
             return shelf.List();
         }
         if (action == "run") return await RunCommunity(row, program, body, intent, cancel).ConfigureAwait(false);
         var directory = Path.Combine(tool, "state");
         CheckToolDirectory(directory);
-        JsonElement? State(string fileName, string command, Action<JsonElement> validate, out string revision)
+        JsonElement? State(string fileName, string command, Action<JsonElement> validate, out string revision,
+            Action<JsonElement>? read = null)
         {
             string path = Path.Combine(directory, fileName);
             string? prior = File.Exists(path) ? File.ReadAllText(path) : null;
             JsonElement? value = prior == null ? null : JsonElement.Parse(prior, new JsonDocumentOptions
                 { AllowDuplicateProperties = false, MaxDepth = 8 });
-            if (value.HasValue) validate(value.Value);
+            if (value.HasValue) (read ?? validate)(value.Value);
             if (action == command)
             {
                 if (ReadString(body, "revision") != Revision(prior)) throw new DataError("storage.changed");
@@ -203,11 +210,16 @@ internal sealed partial class Workbench
 
         if ((action == "savePresets" && !program.Presets) || (action == "save" && program.View == null))
             throw new DataError("community.permission");
-        bool codex = program.View?.GetProperty("source").GetString() == "codex";
-        var entries = codex ? CodexState().Entries : null;
+        string? source = program.View?.GetProperty("source").GetString();
+        var entries = program.Capabilities.Contains("codex.read") ? CodexState().Entries : null;
         string revision = "", presetRevision = "";
-        var state = program.View is { } view ? State(codex ? "watch.json" : row.Item.Digest + ".json",
-            "save", v => ValidatePanel(v, view, entries), out revision) : null;
+        var state = program.View is { } view ? State(source == "codex" ? "watch.json" : row.Item.Digest + ".json",
+            "save", v =>
+            {
+                if (source == "dashboard") CommunityDashboard.ValidateState(view, v, entries?.Select(e => e.Id).ToHashSet());
+                else ValidatePanel(v, view, entries);
+            }, out revision, source == "dashboard" ? v => CommunityDashboard.ValidateState(view, v, null) : null) : null;
+        if (action == "save" && program.Capabilities.Contains("map.layer")) LoadCommunityLayers(shelf);
         var presets = program.Presets ? State(row.Item.Digest + ".presets.json",
             "savePresets", program.ValidatePresets, out presetRevision) : null;
         return new { program, entries, state, revision, presets, presetRevision };

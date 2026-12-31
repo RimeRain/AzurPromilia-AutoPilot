@@ -102,6 +102,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         {
             StopWatching();
             if (_window.IsVisible) _window.Hide();
+            ClearCommunity();
             _layout = null;
             _pinLayer = null;
             if (!options.Enabled && (_spriteSource != null || _hits.Count != 0))
@@ -173,6 +174,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             _glyphs.Clear();
             InvalidateVisual();
         }
+        if (UpdateCommunity(next, large || workspace.Automating)) InvalidateVisual();
         if (ReferenceEquals(_sample, next)) return;
         if (_sample?.Japanese != next.Japanese || _selected?.Wiki is { } point &&
             _sample?.WikiMarks != next.WikiMarks && next.WikiMarks?.Contains(point.Id) != _selected.Done)
@@ -526,7 +528,11 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
                 dc.DrawImage(s.Terrain, new Rect(x, y, edge, edge));
             }
             dc.Pop();
-            if (view.Player is { } here) DrawLines(dc, s, here, w);
+            if (view.Player is { } here)
+            {
+                DrawCommunity(dc, here, (int)w, s.Options.Range);
+                DrawLines(dc, s, here, w);
+            }
             dc.DrawRoundedRectangle(null, new Pen(Ink, 6), rect, radius, radius);
             dc.DrawRoundedRectangle(null, Outline, new Rect(2, 2, w - 4, h - 4), radius, radius);
         }

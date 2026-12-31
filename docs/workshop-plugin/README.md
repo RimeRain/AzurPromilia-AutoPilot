@@ -10,6 +10,7 @@
 
 | 目录 | 用户能做什么 | 数据与限制 |
 |---|---|---|
+| [dashboard-map](dashboard.md) | 分段跟飞、勾选图层、关注图鉴、排序及记录 | V2。演示点位，未实测。只在用户开启地图增强并匹配底图版本时显示，不发游戏输入。 |
 | [material-plan](material-plan/plugin.json) | 按材料缺口估算轮数和时间，或按轮数反查能否达标。可复制方案并分别保存 | 只需保存独立数据的权限，支持不启动游戏直接计算。只使用手动填入的数量，不读背包 |
 | [codex-list](codex-list/plugin.json) | 查看图鉴补缺清单，组合筛选，点卡片关注，保存更改 | 需授权读取本地图鉴和保存独立数据。空进度会提示先扫描，不写入内置图鉴 |
 | [home-drafts](home-drafts/plugin.json) | 给多栋建筑各排四槽，复制草稿后分别编辑，保存重开 | 示例配方由作者提供。最多八份草稿，不连接家园、不下订单 |
@@ -57,13 +58,15 @@ py -3.13 $tool check "$env:TEMP/apap-material.zip"
 - 顶层 `entry`、`nodes`、`parameters` 和 `outputs` 是单个入口 main 的简写，不能与面板或多入口混写。把四项移到 `actions.<动作名>` 下，追加 `label` 和 `sources: ["manual"]` 后，最多可提供八个独立入口。可选的 `outputLabels` 给每个输出指定界面名称，键须和输出完全相同。
 - 在含 `actions` 的包顶层写 `"presets": true`，用户可为每个入口分别配置最多八套参数。复制、删除和恢复默认都只改当前编辑内容，点「保存全部方案」才会写入。运行不会自动保存。切换版本后方案分开，回退到原包仍可继续。
 - 每个入口最多 32 个参数、16 个输出、128 个节点。参数为带默认值的布尔或有界 32 位整数。输出类型为 boolean 或 integer。完成节点必须给出完全匹配的值，禁止覆盖 completed、status、error、duration、count 和 total。
-- `scene.wait` 等待一页后走 onMatch。`scene.select` 在同一画面判断 2 至 4 个候选页，按 routes 中的页面标识跳转。支持 `ap.world`、`ap.menu`、`ap.map` 和 `ap.region`。每次等待 1000 至 10000 毫秒，支持整数常量或有界整数参数。`stableFrames` 和 `attempts` 范围均为 1 至 3，默认 1。切页、遮挡、切换捕获源或重试时重新计帧。全部尝试超时走 onTimeout。最坏路径含重试累计等待至多 30 秒，禁止环、未引用节点和失效跳转。反例见 [scene-cases.json](scene-cases.json)。
+- `scene.wait` 等待一页后走 onMatch。`scene.select` 在同一画面判断至少 2 个候选页，按 routes 中的页面标识跳转。支持 `ap.world`、`ap.menu`、`ap.map` 和 `ap.region`。`plugin.json` 的 `schemaVersion` 为 2 时还支持邮件 `ap.mail`、日常 `ap.daily` 和开始旅程页 `ap.title`，最多可同时选择 7 页。每次等待 1000 至 10000 毫秒，支持整数常量或有界整数参数。`stableFrames` 和 `attempts` 范围均为 1 至 3，默认 1。切页、遮挡、切换捕获源或重试时重新计帧。全部尝试超时走 onTimeout。最坏路径含重试累计等待至多 30 秒，禁止环、未引用节点和失效跳转。反例见 [scene-cases.json](scene-cases.json)。
 - `finish` 返回 success 或 partial 及作者定义的值。桌面端另返回 observations，按尝试顺序记录 node、attempt 和 page，超时为 null。停止、暂停、急停、退出和切换至普通任务会取消观察，无断点恢复。
 - 错误码以 `community.` 开头。archive 表示归档结构和大小错误，digest 表示摘要不一致，schema 表示字段或类型不合法，permission 表示权限不匹配，graph 表示图无效，range 表示参数越界。离线工具同时打印出错位置。[cases.json](cases.json) 和 [action-cases.json](action-cases.json) 分别保存观察与计算样例的反例。
 
 ### 定位和巡航
 
 节点写法与 Python 调用见 [Agent 指南](AGENT.md#定位和请求巡航)。`nav.locate` 单独申请 `nav.read`。宿主在请求的地图和版本上使用现有小地图识别、连续定位和距离换算。没有小地图、定位有歧义或切换采集源时不沿用旧结果。不自动打开地图、点击、寻路或切换选中的底图。单次定位固定确认两帧，与其他节点共享 30 秒的最长路径等待预算。首次载入底图和识别资源另耗时。
+
+指定目标后可用 `{"ref":"check","field":"distanceM","fallback":-1}` 读取距离，按场景米向上取整。V2 还可用 `{"ref":"find","field":"x","fallback":-1}` 读取线路坐标，纵坐标用 `y`，两者四舍五入到整数，无需目标。将 `ref` 换成前序定位节点名。三项都必须提供 32 位整数 `fallback`，缺值时返回该值。零是有效结果。
 
 `task.patrol` 单独申请同名权限，限普通巡航一轮。宿主从当前线路库解析具体线路，检查地图、用途和可执行性。入口结束后显示实际名称、航点数、起点方式和飞行类型。玩家按「确认并启动一轮巡航」才会操作游戏。启动后沿用普通巡航的重试设置。
 
@@ -87,6 +90,7 @@ py -3.13 $tool check "$env:TEMP/apap-material.zip"
 |---|---|
 | `combat` | 战斗迹象或首领血条 |
 | `bossBar` | 首领血条 |
+| `enemyBar`（仅 V2） | 敌方血条，计入 `combat`。只允许 `true`，与 `combat:false` 互斥。未见血条时中断计数并继续等待，不触发 `onMismatch` |
 | `skillHud` | 步行技能栏，已排除骑乘和飞行按键 |
 | `mounted` | 骑乘或飞行 |
 | `flying` | 飞行提示 |

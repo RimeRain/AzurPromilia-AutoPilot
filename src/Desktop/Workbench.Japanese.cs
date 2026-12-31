@@ -117,6 +117,7 @@ internal sealed partial class Workbench
                 File.WriteAllText(flag, JapaneseClient.Version);
             }
             else File.Delete(flag);
+            _communityLayers = [];
             _settings = next;
             UidMask.Enabled = next.MaskUid;
             _savedIndex = _homeSchedule.Index = index;
@@ -139,6 +140,7 @@ internal sealed partial class Workbench
             _chosenLauncher = null;
             _exploration = null;
         }
+        LoadCommunityLayers();
         _log.Add("settings.saved", next.GameLocale);
     }
 }
