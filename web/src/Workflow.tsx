@@ -7,11 +7,25 @@ import { RoutePreview } from './RoutePreview'
 import { HeightReadout } from './Jobs'
 import { Dialog, notify, report, useAction } from './ui'
 import { mapName, t, time } from './text'
-import { branchDepth, compile, copyRows, flatten, insert, invalidInfiniteFarm, maxWorkflowBytes, packLabel, playlistForExport, readWorkflow, routeIssue, row, runnable, workflowFile, workflowSelection, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
+import { branchDepth, compile, copyRows, dismissMigration, flatten, homeMigration, insert, invalidInfiniteFarm, maxWorkflowBytes, packLabel, playlistForExport, readWorkflow, routeIssue, row, runnable, workflowFile, workflowSelection, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
 import { history, historyError } from './workflowMemory'
 import { WorkflowPicker } from './WorkflowPicker'
 import { WorkflowRows, WorkflowTaskDialog } from './WorkflowRows'
 import './workflow.css'
+
+type Migration = NonNullable<Plan[typeof homeMigration]>
+function MigrationNotice({ changes, close }: { changes: Migration; close: () => void }) {
+  function tasks(items: Kind[]) {
+    const counts = new Map<Kind, number>()
+    for (const kind of items) counts.set(kind, (counts.get(kind) ?? 0) + 1)
+    return Array.from(counts, ([kind, n]) => t('task.' + kind) + ' × ' + n).join(' · ')
+  }
+  return <div className="wf-notice" role="status">
+    <span>{t('wf.homeRemoved', { tasks: tasks(changes.removed) })}
+      {!!changes.disabled.length && t('wf.homeDisabled', { tasks: tasks(changes.disabled) })}</span>
+    <button onClick={close}>{t('common.close')}</button>
+  </div>
+}
 
 const fresh = (): Plan => ({ id: crypto.randomUUID(), name: t('wf.mine'), rows: [] })
 export default function Workflow() {
@@ -228,6 +242,8 @@ export default function Workflow() {
       <button disabled={locked} title={t('wf.remove')} onClick={() => setEdit('remove')}><Trash2 /></button>
     </header>
     {(issue || historyError) && <p role="alert">{t(issue === 'queue.readError' ? 'wf.readError' : issue || 'queue.writeError')}</p>}
+    {plan[homeMigration] && <MigrationNotice changes={plan[homeMigration]}
+      close={() => storePlans(dismissMigration(workflowLibrary.data))} />}
     <div className="wf-main">
       <div className="wf-editor">
         <RoutePreview root={list} />

@@ -37,7 +37,9 @@ export type Row = {
   routeIds?: string[]; lines?: string[]; intervalSec?: number
   loopSource?: LoopSource | 'custom'
 }
-export type Plan = { id: string; name: string; rows: Row[] }
+// Plan edits preserve this symbol. Only the local library saves the notice, outside the plan.
+export const homeMigration = Symbol('homeMigration')
+export type Plan = { id: string; name: string; rows: Row[]; [homeMigration]?: { removed: Kind[]; disabled: Kind[] } }
 export type Library = { plans: Plan[]; selected: string }
 export function packLabel(pack: Job['sourcePack']) {
   return pack && `${pack.id}@${pack.version}`
@@ -220,17 +222,50 @@ function validHome(h: Job['home']) {
         (o.high == null || typeof o.high === 'boolean')))
 }
 const retired = ['harvest','smelt','mill','hatch']
-export function migrateHome(rows: Row[]): Row[] {
-  const removed = new Set(flatten(rows).filter(r => retired.includes(r.kind)).map(r => r.id))
+export function migrateHome(rows: Row[]): Pick<Plan, 'rows' | typeof homeMigration> {
+  const old = flatten(rows).filter(r => retired.includes(r.kind))
+  if (!old.length) return { rows }
+  const removed = new Set(old.map(r => r.id))
+  const disabled: Kind[] = []
   const unavailable = new Set(removed)
   function keep(items: Row[]): Row[] {
     return items.filter(r => !removed.has(r.id)).map(r => {
       const dependent = [r.binding, r.when, ...r.rules ?? [], ...Object.values(r.bindings ?? {})].some(rule => rule && unavailable.has(rule.source))
-      if (dependent) for (const child of flatten([r])) unavailable.add(child.id)
+      if (dependent) {
+        if (r.enabled) disabled.push(r.kind)
+        for (const child of flatten([r])) unavailable.add(child.id)
+      }
       return { ...r, enabled: r.enabled && !dependent, body: keep(r.body), ...(r.alternate && { alternate: keep(r.alternate) }) }
     })
   }
-  return removed.size ? keep(rows) : rows
+  return { rows: keep(rows), [homeMigration]: { removed: old.map(r => r.kind), disabled } }
+}
+// Persist unread changes separately from the plans shared with other clients.
+export function serializeLibrary({ plans, selected }: Library) {
+  const pending = plans.flatMap(p => p[homeMigration] ? [[p.id, p[homeMigration]]] : [])
+  return JSON.stringify({ plans, selected, importedQueue: true,
+    pendingHome: pending.length ? Object.fromEntries(pending) : undefined })
+}
+export function parseLibrary(raw: string) {
+  const data: Library & { importedQueue?: boolean; pendingHome?: Record<string, Plan[typeof homeMigration]> } = JSON.parse(raw)
+  if (!valid(data)) throw new Error('queue.damaged')
+  const { plans, selected, importedQueue, pendingHome } = data
+  for (const plan of plans) {
+    Object.assign(plan, migrateHome(plan.rows))
+    const saved = pendingHome && !Array.isArray(pendingHome) && pendingHome[plan.id]
+    if (!plan[homeMigration] && saved && Array.isArray(saved.removed) && saved.removed.length &&
+        saved.removed.every(k => retired.includes(k)) && Array.isArray(saved.disabled) &&
+        saved.disabled.every(k => kinds.includes(k) && !retired.includes(k) && k !== 'shutdown' && k !== 'loop'))
+      plan[homeMigration] = { removed: saved.removed, disabled: saved.disabled }
+  }
+  return { plans, selected, importedQueue }
+}
+export function dismissMigration({ plans, selected }: Library): Library {
+  return { selected, plans: plans.map(p => {
+    if (p.id !== selected) return p
+    const { [homeMigration]: _changes, ...plan } = p
+    return plan
+  }) }
 }
 export function row(kind: Kind): Row {
   const slots = () => Array.from({ length: 12 }, () => ({ recipe: -1, quantity: 0 }))
@@ -591,6 +626,7 @@ export function workflowFile(plan: Plan, clock: string): WorkflowFile {
   const rows = flatten(plan.rows)
   const version = rows.some(r => r.kind === 'condition' || r.rules || r.bindings) ? 3 : rows.some(r => r.binding || r.when) ? 2 : 1
   if (rows.some(r => r.sourcePack || "hard" in r)) plan = { ...plan, rows: plan.rows.map(shared) }
+  if (plan[homeMigration]) plan = { id: plan.id, name: plan.name, rows: plan.rows }
   return { format: 'apap-next.workflow', version, plan, clock }
 }
 
@@ -610,8 +646,9 @@ export function readWorkflow(text: string, plans: Plan[]) {
   const base = source.name.trim()
   let name = base
   for (let i = 2; plans.some(p => p.name === name); i++) name = base + ' (' + i + ')'
+  const migrated = migrateHome(source.rows)
   return {
-    plan: { id: crypto.randomUUID(), name, rows: copyRows(migrateHome(source.rows)) },
+    plan: { id: crypto.randomUUID(), name, ...migrated, rows: copyRows(migrated.rows) },
     clock: file.clock,
     disarmed: source.rows.some(r => r.kind === 'shutdown' && r.enabled),
   }

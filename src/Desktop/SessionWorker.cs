@@ -113,6 +113,7 @@ internal sealed partial class Workbench
             if (_interactive) return;
             if (_closed) throw new DataError("session.guard.busy");
             _intent++; // Also invalidate a start still resolving its resources.
+            _codexStop?.Cancel();
             _engine.Pause();
             _interactive = true;
         }
