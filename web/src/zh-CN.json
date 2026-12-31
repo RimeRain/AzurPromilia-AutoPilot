@@ -1762,6 +1762,7 @@
   "diagnostics.camera.mouse": "鼠标推算",
   "diagnostics.camera.arrow": "角色箭头校正",
   "diagnostics.camera.raw": "单帧视野识别",
+  "diagnostics.camera.motion": "短走位移校正",
   "diagnostics.camera.lost": "等待方向确认",
   "task.confidence": "定位置信度",
   "task.pointNumber": "第 {n} 点",

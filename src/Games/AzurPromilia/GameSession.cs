@@ -192,6 +192,7 @@ public sealed partial class GameSession : IDisposable
     public Action<RunContext, Frame>? OnBlockedFrame { get; init; }
     public bool Foreground => _device().Foreground;
     internal bool HasWorldCompass(Frame frame) => IsCurrent(frame) && _vision.HasWorldCompass(frame);
+    internal HudProfile WideHud => _vision.WideHud;
     internal double? FarmCamera(Frame frame, Scene scene, WorldPoint? position, double score) =>
         _vision.FarmCamera(frame, scene, Locator, position, score);
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
