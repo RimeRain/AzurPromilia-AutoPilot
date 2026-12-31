@@ -34,6 +34,23 @@ internal static partial class Program
         Check(faults.Skip("A", 12) == 3 && faults.Excluded("A") && !faults.Excluded("B") &&
             !otherMap.Faults!.Unresolved && !finite.ForRounds().Faults!.Unresolved,
             "three consecutive faults exclude one line for this map and execution only");
+        var last = new Dictionary<string, object> { ["completed"] = true, ["status"] = "task.done", ["count"] = 3 };
+        var env = new Dictionary<string, Dictionary<string, object>> { ["lines"] = last };
+        var step = lines.Steps[0] with { Skip = true };
+        step.FinalizeOutputs(env, faults.Unresolved);
+        var completed = new FlowRule("lines", "completed", "eq", "true");
+        Check(completed.Read(env) is false && env["lines"]["status"] is "task.partial" &&
+            env["lines"]["error"] is "farmShiny.lineFault" && env["lines"]["count"] is 3 &&
+            last["completed"] is true && last["status"] is "task.done" && !last.ContainsKey("error"),
+            "skipped unresolved lines override the last successful map only for downstream steps");
+        env["lines"] = last;
+        step.FinalizeOutputs(env, false);
+        Check(ReferenceEquals(env["lines"], last), "successful batches and unrelated tasks retain the last attempt");
+        var failure = new Dictionary<string, object> { ["completed"] = false, ["error"] = "task.unavailable" };
+        env["lines"] = failure;
+        step.FinalizeOutputs(env, true);
+        Check(ReferenceEquals(env["lines"], failure), "keep the last map's actual failure");
+
         var held = new HashSet<string> { "B" };
         Check(finite.AllLinesHeld(held) && !finite.AllLinesHeld(new HashSet<string>()) &&
             !(finite with { FarmSettings = new(FindAction: "off") }).AllLinesHeld(held),
@@ -42,6 +59,9 @@ internal static partial class Program
         var looping = infinite.Faults!;
         looping.Skip("A", 20);
         looping.Succeeded("A");
+        env["lines"] = last;
+        step.FinalizeOutputs(env, looping.Unresolved);
+        Check(ReferenceEquals(env["lines"], last), "recovered lines retain the successful map output");
         Check(!looping.Unresolved && looping.Skip("A", 21) == 1, "a completed line starts its next streak at one");
         looping.Skip("A", 22);
         looping.Skip("A", 23);
@@ -55,6 +75,8 @@ internal static partial class Program
             var batch = (ignore with { Rounds = rounds }).ForRounds();
             var tracked = batch.Faults!;
             for (int i = 1; i <= 4; i++) Check(tracked.Skip("A", i) == i, "ignored faults still have a diagnostic count");
+            step.FinalizeOutputs(env, tracked.Unresolved);
+            Check(ReferenceEquals(env["lines"], last), "ignored faults retain the successful map output");
             Check(!tracked.Unresolved && !tracked.Excluded("A") && !batch.AllLinesHeld(new HashSet<string>()) &&
                 batch.AllLinesHeld(new HashSet<string> { "A" }), "ignore errors retains lines but respects protected finds");
             Check(!batch.EndsWorkflowStep("task.partial", true, 4) && !batch.EndsWorkflowStep("task.partial", true, 5) &&

@@ -140,9 +140,9 @@ public sealed partial class FarmEngine
                 _clearedRounds > 0, (_route, _index));
             if (decision == SweepDecision.Frozen)
             {
-                run.Release();
-                run.Log.Add("farmShiny.reviewHud", $"probe={_sweepLock.Probes}");
-                return FarmStep.Review;
+                if (!CanLeaveCombat(scene)) return ReviewCombat(run);
+                CombatStalled = true;
+                return Failed(run, "farmShiny.searchFrozen", $"probe={_sweepLock.Probes}");
             }
             if (decision is not (SweepDecision.Empty or SweepDecision.Engage)) return FarmStep.Running;
             action = decision == SweepDecision.Empty ? LockAction.Leave : LockAction.Engage;
@@ -652,8 +652,13 @@ public sealed partial class FarmEngine
             BossUnconfirmed = exit is not (FightExit.TimedOut or FightExit.Leashed) && _bossSite.HasValue &&
                 !_inCombat && _bossBar == null && _picture is { } end && _game.ClearView(end) &&
                 _game.BossMarks(end) is { Locked: false, Combo: false };
-            run.Log.Add(BossUnconfirmed ? "farm.bossUnconfirmed" : exit == FightExit.TimedOut ? "farm.timeout" : "farm.bossLost",
-                $"line={_route.Id} point={_index + 1} id={_route.Points[_index].PointId} exit={exit} engaged={_bossEngaged} pending={_bossEvidence.Pending} dots={_bossBar?.Dots} hp={_bossBar?.Ratio:F3}");
+            string detail = $"line={_route.Id} point={_index + 1} id={_route.Points[_index].PointId} exit={exit} engaged={_bossEngaged} pending={_bossEvidence.Pending} dots={_bossBar?.Dots} hp={_bossBar?.Ratio:F3}";
+            if (exit == FightExit.TimedOut)
+            {
+                CombatStalled = true;
+                run.Fail("farm.timeout", detail);
+            }
+            else run.Log.Add(BossUnconfirmed ? "farm.bossUnconfirmed" : "farm.bossLost", detail);
             return EndStation(run, BossUnconfirmed ? FarmStep.Done : FarmStep.Failed);
         }
         if (exit == null) _game.Farming.Searched();

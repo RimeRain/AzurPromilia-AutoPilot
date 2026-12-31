@@ -39,9 +39,16 @@ public sealed partial class KiboResources
     private static bool Regular(string path) =>
         (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
 
-    internal static bool Allowed(string root, string file)
+    internal static bool Allowed(string root, string file) => Allowed(root, file, false);
+
+    private static bool Allowed(string root, string file, bool probeFailure)
     {
-        if (!File.Exists(file)) return false;
+        if (!File.Exists(file))
+        {
+            // Surface suppressed access errors without admitting a previously excluded path.
+            if (probeFailure) _ = File.GetAttributes(file);
+            return false;
+        }
         string full = Path.GetFullPath(file);
         string home = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         if (!full.StartsWith(home + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
@@ -252,10 +259,13 @@ public sealed partial class KiboResources
     public sealed record ReviewFile(string Path, string Hash, long Bytes, DateTimeOffset Time);
 
     public static HashSet<ReviewFile> ReviewFiles(string root, DateTimeOffset cutoff, CancellationToken token,
-        bool legacy = false)
+        bool legacy = false) => ReviewFiles(root, cutoff, token, legacy, null);
+
+    public static HashSet<ReviewFile> ReviewFiles(string root, DateTimeOffset cutoff, CancellationToken token,
+        bool legacy, Action? unverified)
     {
         var files = new HashSet<ReviewFile>();
-        VisitReviews(root, cutoff.Date, token, file => files.Add(file), cutoff, legacy);
+        VisitReviews(root, cutoff.Date, token, file => files.Add(file), cutoff, legacy, unverified: unverified);
         return files;
     }
 
@@ -295,7 +305,7 @@ public sealed partial class KiboResources
         JsonElement Results, JsonElement ReviewOnly);
 
     private static IEnumerable<Shot> ReviewShots(string root, string manifest, long run, DateTime date,
-        bool legacy, CancellationToken token)
+        bool legacy, CancellationToken token, bool probeFailure)
     {
         // Only the pre-replay PNG format binds evidence exclusively through live hits.
         // Validate the whole index before offering any sample, including duplicate names.
@@ -303,7 +313,7 @@ public sealed partial class KiboResources
         if (legacy)
         {
             string review = Path.Combine(Path.GetDirectoryName(manifest)!, "review.json");
-            if (!Allowed(root, review) || new FileInfo(review).Length > 16 * 1024 * 1024) yield break;
+            if (!Allowed(root, review, probeFailure) || new FileInfo(review).Length > 16 * 1024 * 1024) yield break;
             summary = JsonSerializer.Deserialize<ReviewSummary>(File.ReadAllBytes(review), JsonSerializerOptions.Web);
             if (summary == null || summary.RunId != run || !GameLibrary.Supported(summary.Id) ||
                 summary.Count is < 1 or > 512 || summary.Rechecked != summary.Count || summary.Rejected != 0 ||
@@ -357,18 +367,65 @@ public sealed partial class KiboResources
     }
 
     private static bool VisitReviews(string root, DateTime lastDay, CancellationToken token, Action<ReviewFile> visit,
-        DateTimeOffset? cutoff = null, bool legacy = false, HashSet<ReviewFile>? expected = null)
+        DateTimeOffset? cutoff = null, bool legacy = false, HashSet<ReviewFile>? expected = null,
+        Action? unverified = null)
     {
         string parent = Path.Combine(root, "minimap-review");
-        if (!Directory.Exists(parent) || !Regular(root) || !Regular(parent)) return true;
+        if (!Directory.Exists(parent) && unverified == null) return true;
+        try
+        {
+            if (!Regular(root) || !Regular(parent)) return true;
+        }
+        catch (Exception ex) when (unverified != null && ex is IOException or UnauthorizedAccessException)
+        {
+            if (ex is not (FileNotFoundException or DirectoryNotFoundException)) unverified();
+            return false;
+        }
         bool complete = true;
         string extension = legacy ? ".png" : ".jpg";
-        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
-        foreach (string day in Directory.EnumerateDirectories(parent, "*", options))
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = unverified == null
+        };
+        void Failed(Exception ex)
+        {
+            complete = false;
+            if (ex is not (FileNotFoundException or DirectoryNotFoundException)) unverified?.Invoke();
+        }
+
+        IEnumerable<string> Folders(string path) => unverified == null
+            ? Directory.EnumerateDirectories(path, "*", options)
+            : PreviewFolders(path);
+
+        IEnumerable<string> PreviewFolders(string path)
+        {
+            IEnumerator<string>? folders = null;
+            try
+            {
+                while (true)
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        folders ??= Directory.EnumerateDirectories(path, "*", options).GetEnumerator();
+                        if (!folders.MoveNext()) break;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Failed(ex);
+                        break;
+                    }
+                    yield return folders.Current;
+                }
+            }
+            finally { folders?.Dispose(); }
+        }
+
+        foreach (string day in Folders(parent))
         {
             if (!DateTime.TryParseExact(Path.GetFileName(day), "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var date) || date > lastDay.AddDays(1)) continue;
-            foreach (string session in Directory.EnumerateDirectories(day, "*", options))
+            foreach (string session in Folders(day))
             {
                 token.ThrowIfCancellationRequested();
                 if (Path.GetFileName(session).Split('-') is not [var number, var suffix] ||
@@ -387,9 +444,10 @@ public sealed partial class KiboResources
                         try { ExpireObservations(root, session, run, date, lastDay); }
                         catch (JsonException) { /* Preserve an incomplete or foreign cache. */ }
                     }
-                    if (!Directory.EnumerateFiles(session, "*" + extension, options).Any() || !Allowed(root, manifest) ||
+                    if (!Directory.EnumerateFiles(session, "*" + extension, options).Any() ||
+                        !Allowed(root, manifest, unverified != null) ||
                         new FileInfo(manifest).Length > 16 * 1024 * 1024) continue;
-                    foreach (var shot in ReviewShots(root, manifest, run, date, legacy, token))
+                    foreach (var shot in ReviewShots(root, manifest, run, date, legacy, token, unverified != null))
                     {
                         token.ThrowIfCancellationRequested();
                         // Manual previews use an absolute cutoff. Automatic expiry uses the reset
@@ -398,17 +456,22 @@ public sealed partial class KiboResources
                         try
                         {
                             string file = Path.Combine(session, shot.File);
-                            if (!Allowed(root, file)) continue;
+                            if (!Allowed(root, file, unverified != null)) continue;
                             if (expected != null && !expected.Contains(new(file, shot.Sha256, new FileInfo(file).Length, shot.Time))) continue;
                             if (ReadPicture(file) is not { } data || Convert.ToHexString(SHA256.HashData(data)) != shot.Sha256) continue;
                             visit(new(file, shot.Sha256, data.LongLength, shot.Time));
                         }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { complete = false; }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            Failed(ex);
+                        }
                     }
                 }
                 catch (JsonException) { /* Leave unverified archives untouched. */ }
-                catch (IOException) { complete = false; }
-                catch (UnauthorizedAccessException) { complete = false; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Failed(ex);
+                }
             }
         }
         return complete;

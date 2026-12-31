@@ -120,6 +120,8 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             run.Warn("farmShiny.lineFailed");
         }
         if (result is StepResult.Continue or StepResult.Review) return result;
+        if (result == StepResult.Unavailable && line.CombatStalled && TrySkipFaultedLine(run, frame?.Sequence ?? -1))
+            return StepResult.Continue;
         if (_partialReason != null && result == StepResult.Done && !line.FindSaved)
         {
             run.Fail(_partialReason);

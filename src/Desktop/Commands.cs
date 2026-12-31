@@ -182,7 +182,7 @@ internal sealed partial class Workbench
                 command == "wikiRestore" && value is int count ? count : null);
             return value;
         }
-        finally { lock (_control) _commands--; }
+        finally { FinishCommand(command, intent); }
     }
 
     private async Task<object?> ExecuteAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel,

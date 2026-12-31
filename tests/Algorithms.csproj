@@ -60,6 +60,7 @@
     <Compile Include="../src/Plugins/ShinyFarm/StationCooldowns.cs" Link="StationCooldowns.cs" />
     <ProjectReference Include="../src/Core/Core.csproj"/>
     <Compile Include="../src/Core/ProgressKeys.cs" Link="ProgressKeys.cs"/>
+    <Compile Include="../src/Core/RoundFaults.cs" Link="RoundFaults.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ClientRules.cs" Link="ClientRules.cs"/>
     <Compile Include="../src/Plugins/JapaneseClient/RegionNavigation.cs" Link="RegionNavigation.cs"/>
     <Compile Include="../src/Plugins/JapaneseClient/ChestRecognition.cs" Link="ChestRecognition.cs"/>
@@ -70,6 +71,7 @@
     <Compile Include="../src/Plugins/Home/EggSelection.cs" Link="EggSelection.cs"/>
     <Compile Include="../src/Plugins/Home/SmeltPlan.cs" Link="SmeltPlan.cs"/>
     <Compile Include="../src/Plugins/Home/MillOrder.cs" Link="MillOrder.cs"/>
+    <Compile Include="../src/Plugins/Home/QueueTime.cs" Link="QueueTime.cs"/>
     <Compile Include="../src/Plugins/Home/SeedSelection.cs" Link="SeedSelection.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeSchedule.cs" Link="HomeSchedule.cs"/>
     <Compile Include="../src/Games/AzurPromilia/HomeHarvest.cs" Link="HomeHarvest.cs"/>

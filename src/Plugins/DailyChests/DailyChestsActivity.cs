@@ -88,7 +88,8 @@ public sealed partial class DailyChestsActivity : IActivity
     private WorldPoint _escapeAnchor;
     private Waypoint? _escapeDeparture;
     private CaveTouchdownSequence? _touchdown;
-    private int _touchdownContinuity;
+    // The sequence can be interrupted. Its reset remains mandatory until we leave this waypoint.
+    private int? _touchdownContinuity;
     private Positioning? _walkTeleport;
     private WalkApproachSequence? _walkApproach;
     private int _walkContinuity;
@@ -113,6 +114,7 @@ public sealed partial class DailyChestsActivity : IActivity
     private string _handoffWaitReason = "";
     private int _completedChests;
     private int _skippedChests;
+    private ChestProgress Progress => new(_completedChests, _skippedChests, _touchdownContinuity.HasValue);
 
     public string Label => "task.dailyChests";
     public string MapId => _atlas.Id;
@@ -157,7 +159,6 @@ public sealed partial class DailyChestsActivity : IActivity
         _heightContinuity = -1;
         _game.Reset();
         _touchdown = null;
-        _touchdownContinuity = 0;
         _walkTeleport = null;
         _walkApproach = null;
         _walkContinuity = 0;
@@ -206,13 +207,9 @@ public sealed partial class DailyChestsActivity : IActivity
             else if (last is { KeepTarget: true, Stage: { } stage, TargetZ: { } target } && _game.IsCurrent(frame))
                 ChestHeight.Plan(run, stage, target);
         }
-        if (_game.Locator == null)
-        {
-            ChestHeight.Clear(run, "atlas.required");
-            run.Fail("atlas.required");
-            return StepResult.Unavailable;
-        }
         cancel.ThrowIfCancellationRequested();
+        if (_game.Locator == null)
+            return Finish(run, ChestEnd.RequiredStepFailed, "atlas.required");
         if (_escape != null)
             return await EscapeAsync(frame, run, cancel).ConfigureAwait(false);
         if (_segments.Count == 0 || _segmentIndex >= _segments.Count)
@@ -262,14 +259,10 @@ public sealed partial class DailyChestsActivity : IActivity
 
             _combatBridge?.Clear();
             var scene = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
             CheckHeightContinuity(run);
             if (_game.BlockedReason is { } blocked)
-            {
-                ChestHeight.Clear(run, blocked);
-                _combatBridge?.SetHandoffActive(false);
-                run.Fail(blocked);
-                return _completedChests > 0 ? StepResult.Partial : StepResult.Unavailable;
-            }
+                return Finish(run, ChestEnd.Blocked, blocked);
 
             // Forward intercepted combat Scene ONLY when it matches this exact frame sequence & capture.
             if (scene == null) _combatBridge?.TryConsume(frame, out scene);
@@ -363,6 +356,8 @@ public sealed partial class DailyChestsActivity : IActivity
             var world = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             CheckHeightContinuity(run);
+            if (_game.BlockedReason is { } blocked)
+                return Finish(run, ChestEnd.Blocked, blocked);
             if (world == null) _combatBridge?.TryConsume(frame, out world);
             _combatBridge?.SetHandoffActive(false);
             if (world is { Page: "ap.world", Overlay: null } && world.FrameId == frame.Sequence && _game.IsCurrent(frame))
@@ -379,10 +374,7 @@ public sealed partial class DailyChestsActivity : IActivity
             cancel.ThrowIfCancellationRequested();
             CheckHeightContinuity(run);
             if (_game.BlockedReason is { } blocked)
-            {
-                ChestHeight.Clear(run, blocked);
-                return run.Unavailable(blocked);
-            }
+                return Finish(run, ChestEnd.Blocked, blocked);
             if (_touchdownContinuity != _game.Discontinuity)
             {
                 // Session releases may have cut a hold short. Reconfirm arrival before a fresh reset.
@@ -399,7 +391,7 @@ public sealed partial class DailyChestsActivity : IActivity
         {
             run.Update(run.Live with
             {
-                GoalIndex = _completedChests + _skippedChests,
+                GoalIndex = Progress.Processed,
                 Target = point.Position,
                 Height = null,
                 Prediction = null,
@@ -445,9 +437,9 @@ public sealed partial class DailyChestsActivity : IActivity
         }
         if (arrival == Arrival.Unavailable || (arrival == Arrival.Skip && segment.TouchdownResetsByWaypointIndex != null))
         {
-            // Fatal session-level block (e.g. session.blocked / nav.menuBlocked) must stop cleanly instead of cascading skips.
-            if (_game.BlockedReason is not null)
-                return _completedChests > 0 ? StepResult.Partial : StepResult.Unavailable;
+            // A failed reacquisition cannot skip a mandatory reset, even without a session block.
+            if (_game.BlockedReason is not null || Progress.TouchdownPending)
+                return Finish(run, ChestEnd.Blocked, arrival == Arrival.Skip && _travel.GroundGap ? "nav.gap" : null);
             _skippedChests += RemainingUncompletedChestIds(segment, _waypointIndex).Count;
             AdvanceSegment();
             return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
@@ -538,7 +530,7 @@ public sealed partial class DailyChestsActivity : IActivity
             run.Stage("dailyChests.result", $"{skipped} {step.Outcome!.Status} {step.Outcome.Reason}");
         }
         // Never pass a boss incident to the ledger or the normal segment-end/launch branches.
-        if (segment.Route.Points[0].Teleport is not { } anchor) return run.Unavailable("nav.unavailable");
+        if (segment.Route.Points[0].Teleport is not { } anchor) return Finish(run, ChestEnd.RequiredStepFailed, "nav.unavailable");
         _mode = Mode.Traveling;
         _activeCheckpoint = null;
         _handoffCaptureId = -1;
@@ -549,7 +541,7 @@ public sealed partial class DailyChestsActivity : IActivity
         _escape = new Positioning(_game);
         _escape.Reset(anchor, departure: _escapeDeparture, requireTeleport: true);
         run.Update(run.Live with { Status = BossEscapeGuard.StatusKey, Target = anchor, Prediction = null,
-            GoalIndex = _completedChests + _skippedChests, Rejoin = null, WaitUntilMs = 0 });
+            GoalIndex = Progress.Processed, Rejoin = null, WaitUntilMs = 0 });
         _game.Key(run, scene, "map");
 
         InsertRecoverySegments(anchor, remaining);
@@ -579,12 +571,12 @@ public sealed partial class DailyChestsActivity : IActivity
         _combatBridge?.Clear();
         var scene = await _game.ObserveAsync(frame, run, cancel, position: position).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
-        if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
+        if (_game.BlockedReason is { } blocked) return Finish(run, ChestEnd.RequiredStepFailed, blocked);
         if (frame == null || !_game.IsCurrent(frame)) return StepResult.Continue;
         if (scene == null) _combatBridge?.TryConsume(frame, out scene);
         if (scene == null || scene.FrameId != frame.Sequence) return StepResult.Continue;
         var state = position.Observe(frame, scene, run, cancel);
-        if (state == LocationState.Unavailable) return run.Unavailable("nav.unavailable");
+        if (state == LocationState.Unavailable) return Finish(run, ChestEnd.RequiredStepFailed, "nav.unavailable");
         if (state != LocationState.Measured) return StepResult.Continue;
         _combatBridge?.SetHandoffActive(false);
         _escape = null;
@@ -599,9 +591,10 @@ public sealed partial class DailyChestsActivity : IActivity
     {
         ChestHeight.Clear(run, "waypoint_end");
         _travelBoss.Reset();
+        _touchdownContinuity = null;
         _waypointIndex++;
         _targetSet = false;
-        run.Update(run.Live with { GoalIndex = _completedChests + _skippedChests, Target = null, Prediction = null, Rejoin = null });
+        run.Update(run.Live with { GoalIndex = Progress.Processed, Target = null, Prediction = null, Rejoin = null });
         if (_waypointIndex >= _segments[_segmentIndex].Route.Points.Length)
             AdvanceSegment();
     }
@@ -613,7 +606,7 @@ public sealed partial class DailyChestsActivity : IActivity
         {
             if (_walkTeleport == null)
             {
-                if (startPt.Teleport is not { } anchor) return run.Unavailable("nav.unavailable");
+                if (startPt.Teleport is not { } anchor) return Finish(run, ChestEnd.RequiredStepFailed, "nav.unavailable");
                 run.Release();
                 _combatBridge?.SetHandoffActive(true);
                 _walkTeleport = new Positioning(_game);
@@ -623,7 +616,7 @@ public sealed partial class DailyChestsActivity : IActivity
                     Status = "dailyChests.transit",
                     Target = anchor,
                     Prediction = null,
-                    GoalIndex = _completedChests + _skippedChests,
+                    GoalIndex = Progress.Processed,
                     Rejoin = null,
                     WaitUntilMs = 0
                 });
@@ -631,12 +624,12 @@ public sealed partial class DailyChestsActivity : IActivity
             }
             var scene = await _game.ObserveAsync(frame, run, cancel, position: _walkTeleport).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
-            if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
+            if (_game.BlockedReason is { } blocked) return Finish(run, ChestEnd.RequiredStepFailed, blocked);
             if (frame == null || !_game.IsCurrent(frame)) return StepResult.Continue;
             if (scene == null) _combatBridge?.TryConsume(frame, out scene);
             if (scene == null || scene.FrameId != frame.Sequence) return StepResult.Continue;
             var state = _walkTeleport.Observe(frame, scene, run, cancel);
-            if (state == LocationState.Unavailable) return run.Unavailable("nav.unavailable");
+            if (state == LocationState.Unavailable) return Finish(run, ChestEnd.RequiredStepFailed, "nav.unavailable");
             if (state != LocationState.Measured) return StepResult.Continue;
             _walkTeleport = null;
             _walkApproach = new WalkApproachSequence(segment.WalkApproach!, run.NowMs);
@@ -648,7 +641,7 @@ public sealed partial class DailyChestsActivity : IActivity
 
         var walkScene = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
-        if (_game.BlockedReason is { } walkBlocked) return run.Unavailable(walkBlocked);
+        if (_game.BlockedReason is { } walkBlocked) return Finish(run, ChestEnd.RequiredStepFailed, walkBlocked);
         if (walkScene == null && frame != null) _combatBridge?.TryConsume(frame, out walkScene);
         if (_walkContinuity != _game.Discontinuity)
         {
@@ -744,6 +737,7 @@ public sealed partial class DailyChestsActivity : IActivity
     private void RewindSegment()
     {
         _publishedRoute = null;
+        _touchdownContinuity = null;
         _waypointIndex = 0;
         _transitZ = null;
         _afterCaveReset = false;
@@ -769,13 +763,20 @@ public sealed partial class DailyChestsActivity : IActivity
         run.Log.Add("dailyChests.wait", $"{_activeCheckpoint?.ChestId} stage=Activity reason={reason} wait={(now - _handoffWaitSince) / 1000.0:F1}s");
     }
 
-    private StepResult Finish(RunContext run)
+    private StepResult Finish(RunContext run, ChestEnd end = ChestEnd.Normal, string? failure = null)
     {
-        ChestHeight.Clear(run, "finished");
-        run.Submit(Spec, OutputField.Skipped, _skippedChests);
+        if (end != ChestEnd.Normal)
+        {
+            run.Release();
+            _combatBridge?.SetHandoffActive(false);
+        }
+        ChestHeight.Clear(run, failure ?? (end == ChestEnd.Normal ? "finished" : run.FailureReason));
+        var (result, processed, skipped) = Progress.Summarize(end);
+        run.Update(run.Live with { GoalIndex = processed, Target = null, Prediction = null, Rejoin = null, WaitUntilMs = 0 });
+        if (failure != null) run.Fail(failure);
+        if (skipped is int count) run.Submit(Spec, OutputField.Skipped, count);
         if (_skippedChests > 0) run.Warn("dailyChests.skipped");
-        if (Count > 0 && _completedChests == 0 && _skippedChests > 0) return StepResult.Unavailable;
-        return _skippedChests > 0 ? StepResult.Partial : StepResult.Done;
+        return result;
     }
 
     public void Dispose()

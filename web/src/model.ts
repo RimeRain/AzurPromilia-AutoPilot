@@ -260,6 +260,7 @@ export type OverlayOptions = {
 }
 export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
+  snapshotSequence?: number
   farmRecording?: { samples: number; stations: number; flights: number; confirmed: number; relocks: number; missed: number } | null
   cloudDelay?: { networkMs?: number | null; feedbackMs?: number | null; tracking: boolean; active: boolean; confidence?: number; eligible?: number; participated?: number; checks?: number; adjustments?: number; motionPercent?: number } | null
   displaySize?: import('./gameDisplay').GameDisplaySize | null
@@ -355,6 +356,16 @@ export type Snapshot = {
   logFocus?: LogLine
   preview?: string | null
 }
+// 子任务结束会回到较小的父任务 runId。仅旧版后端缺少生成序号时沿用原判断。
+type SnapshotOrder = Pick<Snapshot, 'snapshotSequence' | 'runId'>
+export function acceptsSnapshot(last: SnapshotOrder | undefined, next: SnapshotOrder) {
+  const sequence = next.snapshotSequence
+  if (sequence === undefined)
+    return last?.snapshotSequence === undefined && (!last || next.runId === 0 || next.runId >= last.runId)
+  return Number.isSafeInteger(sequence) && sequence >= 0 &&
+    (last?.snapshotSequence === undefined || sequence > last.snapshotSequence)
+}
+
 export type Cycles = Record<string, 'reward.received' | 'reward.none'>
 export type Home = {
   sessionChild?: boolean
@@ -498,7 +509,7 @@ type StorageTool = { japanese: boolean; pack: string; tool: string }
 type StorageQuery =
   | { scope: 'allPatrol'; days: 0 }
   | { scope: 'history' | 'images' | 'legacy' | 'logs' | 'exports' | 'shots' | 'cache' | EggImageScope; days: number }
-  | (StorageTool & { scope: 'toolCache'; days: number })
+  | (StorageTool & { source?: 'builtin' | 'workshop'; scope: 'toolCache'; days: number })
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export type UpdateProxy = { mode: 'system' | 'direct' | 'http' | 'socks5'; port: number }
@@ -687,11 +698,12 @@ export interface Commands {
     partial: boolean
     groups: Record<string, { count: number; bytes: number }>
     eggDetails: Record<EggImageScope, { missing: number; orphan: number; unavailable: boolean }>
-    toolData: (StorageTool & { state: number; evidence: number; cache: number; cacheFiles: number; unknown: number })[]
+    toolData: (StorageTool & { source?: 'builtin' | 'workshop' | 'community';
+      state: number; evidence: number; cache: number; cacheFiles: number; unknown: number })[]
     toolRuns: { plugin: string; count: number; oldest: number }[]
   }]
   previewStorage: [StorageQuery, {
-    id: string; cutoff: string; count: number; bytes: number
+    id: string; cutoff: string; count: number; bytes: number; unverified?: number
     history?: {
       batches: number; runs: number; defaultRuns: number; japaneseRuns: number
       samples: number; moduleLogs: number; discoveries: number; reviewed: number; archiveRows: number

@@ -214,7 +214,14 @@ internal sealed partial class Workbench
         return CloudStatus();
     }
 
-    internal byte[]? CloudPreview => _cloud?.PreviewJpeg;
+    internal bool MaskCloudPreview => UidMask.Enabled;
+    internal byte[]? CloudPreview => MaskCloudPreview ? null : _cloud?.PreviewJpeg;
+
+    internal (byte[] Bytes, string ContentType)? MaskedCloudPreview()
+    {
+        var bytes = _cloud?.MaskedPreview(static frame => Diagnostics.Thumbnail(frame, 960, maskUid: true));
+        return bytes == null ? null : (bytes, "image/jpeg");
+    }
 
     internal Task CloudViewAsync(int x, int y, int width, int height, bool interactive, bool muted, bool preview)
     {
@@ -245,7 +252,13 @@ internal sealed partial class Workbench
         CloudWebHost? relock;
         lock (_control)
         {
-            if (_closed || intent != _intent) throw new DataError("error.cancelled");
+            bool codex = command is "codexScanStart" or "codexFarmStart";
+            if (_closed || intent != _intent || codex && _pendingCodex != (command, intent))
+                throw new DataError("error.cancelled");
+            // Preparation may reclaim the interactive surface and reconnect the stream.
+            // Check ownership before either side effect; start still rechecks under this lock.
+            if (codex ? !SessionIdle : CodexActive)
+                throw new DataError("settings.running");
             if (revisit && _cloudView.Interactive) throw new DataError("error.cancelled");
             relock = _cloudView.Interactive ? _cloudWeb : null;
             _cloudStarting = start;

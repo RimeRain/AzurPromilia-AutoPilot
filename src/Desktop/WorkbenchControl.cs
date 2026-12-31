@@ -5,6 +5,7 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private int _controlEpoch;
+    private (string Command, int Intent)? _pendingCodex;
     internal int ControlEpoch => Volatile.Read(ref _controlEpoch);
     internal event Action? EpochChanged;
 
@@ -78,18 +79,33 @@ internal sealed partial class Workbench
                 _engine.Resume();
                 shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
             }
+            else if (command == "codexScanStop" && _pendingCodex == ("codexScanStart", _intent) ||
+                     command == "codexFarmStop" && _pendingCodex == ("codexFarmStart", _intent))
+            {
+                // A later community request may already share this intent.
+                if (_cloudCommand == _pendingCodex?.Command) _ = _cloudStarting?.CancelAsync();
+                _pendingCodex = null;
+            }
             else if (command is "start" or "explore" or "farmRecordStart" or "codexScanStart" or "codexFarmStart" or "cloudDisconnect" ||
-                command == "codexScanStop" && _cloudCommand == "codexScanStart" ||
-                command == "codexFarmStop" && _cloudCommand == "codexFarmStart" ||
                 _cloudCommand == "homeVisit" && command is "settings" or "japaneseClient" or "cloudConnect")
             {
                 _communityStop?.Cancel();
                 _ = _cloudStarting?.CancelAsync();
                 _intent++;
+                _pendingCodex = command is "codexScanStart" or "codexFarmStart" ? (command, _intent) : null;
             }
             current = _intent;
         }
         if (shouldFocus && _device.FocusWindow()) _log.Add("device.focused");
         return current;
+    }
+
+    private void FinishCommand(string command, int intent)
+    {
+        lock (_control)
+        {
+            _commands--;
+            if (_pendingCodex == (command, intent)) _pendingCodex = null;
+        }
     }
 }

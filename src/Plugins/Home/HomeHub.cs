@@ -1,6 +1,5 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
-using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Plugins.Home;
 
@@ -91,33 +90,4 @@ public sealed class HomeHub : IActivity
         return StepResult.Continue;
     }
     public void Dispose() => _game.Dispose();
-}
-
-// Waiting slots have no countdown. Add the displayed batch duration once per submission.
-internal sealed class QueueTime
-{
-    private bool _observed;
-    public DateTimeOffset End { get; private set; }
-    public bool Estimated { get; private set; }
-    private static int Seconds(Scene scene, string prefix) => scene.Hits.Keys
-        .Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
-        .Select(k => int.TryParse(k.AsSpan(prefix.Length), out int n) ? n : 0).FirstOrDefault();
-
-    public void Observe(Scene scene, int free)
-    {
-        if (_observed) return;
-        _observed = true;
-        if (free == 4) return;
-        int seconds = Seconds(scene, "clock0.");
-        Estimated = free < 3 || seconds == 0;
-        End = DateTimeOffset.UtcNow.AddSeconds(seconds == 0 ? 300 : seconds * (4 - free));
-    }
-
-    public void Add(Scene scene)
-    {
-        int seconds = Seconds(scene, "eggTime.");
-        Estimated |= seconds == 0;
-        var now = DateTimeOffset.UtcNow;
-        End = (End > now ? End : now).AddSeconds(seconds == 0 ? 300 : seconds);
-    }
 }

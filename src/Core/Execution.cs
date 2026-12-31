@@ -47,6 +47,9 @@ public sealed record RunView(
     long StartId, long PageAfterMs)
 {
     public long ViewedMs { get; } = Environment.TickCount64;
+    // Sample under the engine lock. A visit can restore an older RunId;
+    // command replies and periodic snapshots can arrive out of order.
+    public long SnapshotSequence { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
     public string MapId { get; init; } = "";
     public string ActivityStatus { get; init; } = Live.Status;
     public string? GameLocale { get; init; }
@@ -62,6 +65,8 @@ public sealed partial class RunContext
     private readonly string _runTag;
     internal volatile bool WasPaused;
     internal bool ResumePending;
+    internal RunContext? Interrupted { get; init; }
+    internal long ReleasedAt = Environment.TickCount64;
     internal bool RestartAfterTakeover;
     internal string? ReviewReason { get; set; }
     public void RequestReview() => ReviewReason = Live.Status;
@@ -191,7 +196,6 @@ public sealed partial class Engine : IAsyncDisposable
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _pulse;
     private long _lease;
-    private long _releasedAt;
     private long _startId, _pageAfterMs;
     private RunState _state;
     private string _pauseStatus = "task.paused";
@@ -300,6 +304,7 @@ public sealed partial class Engine : IAsyncDisposable
             _label = "";
             _count = 0;
             _run = null;
+            _visitJob = null;
             _startId++;
             _log.ResetIssues();
             _pageAfterMs = Environment.TickCount64;
@@ -359,7 +364,11 @@ public sealed partial class Engine : IAsyncDisposable
     public void ConfirmTakeover()
     {
         lock (_gate)
-            if (_state == RunState.Paused && _run != null) _run.RestartAfterTakeover = true;
+        {
+            if (_state != RunState.Paused || _run == null) return;
+            _run.RestartAfterTakeover = true;
+            if (_run.Interrupted is { } parent) parent.RestartAfterTakeover = true;
+        }
     }
 
     public void Pause() => Pause("task.paused", default);
@@ -372,6 +381,7 @@ public sealed partial class Engine : IAsyncDisposable
             _pauseStatus = status;
             _state = RunState.Paused;
             if (_run != null) _run.WasPaused = _run.ResumePending = true;
+            if (_run?.Interrupted is { } parent) parent.WasPaused = parent.ResumePending = true;
             ReleaseLocked();
             _log.Add("task.paused", status == "task.paused" ? _run?.LogContext ?? "" : $"reason={status} {_run?.LogContext}");
         }
@@ -402,21 +412,6 @@ public sealed partial class Engine : IAsyncDisposable
         }
     }
 
-    private void ReleaseLocked()
-    {
-        if (_lease != 0)
-        {
-            _releasedAt = Environment.TickCount64;
-            _revoke(_lease);
-        }
-        _lease = 0;
-        if (_pulse != null)
-        {
-            _ = _pulse.CancelAsync();
-            _pulse = null;
-        }
-    }
-
     private void StopLocked()
     {
         if (!Active) return;
@@ -431,16 +426,16 @@ public sealed partial class Engine : IAsyncDisposable
     private void ReportError(Exception error)
     {
         // The workflow reports task.failed after the attempt has already logged its cause.
-        string key = error is DataError e ? e.Key : "task.exception";
+        string key = error switch { DataError e => e.Key, VisitFault => "home.visitFailed", _ => "task.exception" };
         _log.Add(key, RecentLog.ExceptionDetail(error), failure: key != "task.failed");
     }
 
-    private async Task<(bool Done, int? Restart)> ExecuteBatch(DateOnly day, Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
+    private async Task<(QueueResult Result, int? Restart)> ExecuteBatch(DateOnly day, Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
         int first, int? count, FlowProgress? flow, Action<ModuleLog, bool>? report)
     {
         lifetime.ThrowIfCancellationRequested();
         long batch = Interlocked.Increment(ref _id);
-        var selection = jobs.AsSpan(first, count ?? jobs.Length).ToArray();
+        var selection = JobPlan.SelectBatch(jobs, first, count);
         int end = first + selection.Length;
         Dictionary<string, bool>? results = null;
         if (selection.FirstOrDefault(job => job is { Plan.ResumeByRoute: true, Resume: true }) is { } resume)
@@ -462,7 +457,13 @@ public sealed partial class Engine : IAsyncDisposable
             while (leader.Lines != null && next < end && jobs[next].Lines != null &&
                 jobs[next].Plugin == leader.Plugin && jobs[next].Rounds == leader.Rounds &&
                 jobs[next].IntervalSec == leader.IntervalSec) next++;
-            if (leader.SkipCompleted(results)) continue;
+            if (leader.SkipCompleted(results))
+            {
+                // An earlier job may have run past reset since we read yesterday's route badges.
+                if (JobPlan.RestartIndex(jobs, first, startIndex, day, DateTimeOffset.UtcNow) is int rollover)
+                    return (QueueResult.Failed, rollover);
+                continue;
+            }
             int firstSlot = slotIndex;
             slotIndex += next - startIndex;
             var pending = Enumerable.Range(startIndex, next - startIndex).ToList();
@@ -481,7 +482,7 @@ public sealed partial class Engine : IAsyncDisposable
                         while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
                         var now = DateTimeOffset.UtcNow;
                         if (JobPlan.RestartIndex(jobs, first, index, day, now) is int restart)
-                            return (false, restart);
+                            return (QueueResult.Failed, restart);
                         RunContext run;
                         var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         lock (_gate)
@@ -503,7 +504,8 @@ public sealed partial class Engine : IAsyncDisposable
                         var attempt = new HistoryRow(run.Id, now, job.Plugin, job.Plan?.Name ?? job.RouteId,
                             "task.running", 0, 0, 0, job.RouteId, run.MapId);
                         long start = run.NowMs;
-                        string result = "task.stopped";
+                        string result = "task.failed";
+                        string? interruptedBy = null;
                         bool began = false;
                         int limit = 0;
                         try
@@ -538,24 +540,17 @@ public sealed partial class Engine : IAsyncDisposable
                                 finally
                                 {
                                     // Revoke before the activity drains any outstanding review work.
-                                    lock (_gate)
-                                    {
-                                        if (_run == run && _lease != 0)
-                                        {
-                                            _revoke(_lease);
-                                            _lease = 0;
-                                        }
-                                    }
+                                    RevokeIfCurrent(run);
                                 }
                             } while (outcome == null);
-                            result = outcome switch
-                            {
-                                StepResult.Done => "task.done",
-                                StepResult.Partial => "task.partial",
-                                _ => "task.unavailable"
-                            };
+                            result = TerminalStatus(outcome.Value);
                         }
                         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; }
+                        catch (Exception ex) when (ex is VisitFault or OutOfMemoryException)
+                        {
+                            interruptedBy = ex is VisitFault ? "home.visitFailed" : "task.exception";
+                            throw;
+                        }
                         catch (Exception ex)
                         {
                             lifetime.ThrowIfCancellationRequested();
@@ -566,7 +561,7 @@ public sealed partial class Engine : IAsyncDisposable
                         {
                             run.FlushEndpoint();
                             if (lifetime.IsCancellationRequested) result = "task.stopped";
-                            attempt = attempt.Finish(result, run.Live, run.NowMs - start, run.FailureReason);
+                            attempt = attempt.Finish(result, run.Live, run.NowMs - start, interruptedBy ?? run.FailureReason);
                             bool ok = result == "task.done";
                             var entry = ModuleLog.FromRun(attempt, job, slot, flow, began, DateTimeOffset.UtcNow,
                                 run.Submitted, run.Summary, [.. run.Warnings]);
@@ -574,7 +569,7 @@ public sealed partial class Engine : IAsyncDisposable
                             await run.PendingDayClose.ConfigureAwait(false);
                             await _journal.WriteAttemptAsync(attempt, slot, entry, timing, archiveVersion: job.Plan?.ArchiveVersion,
                                 observations: run.ObservationSnapshot(true)).ConfigureAwait(false);
-                            report?.Invoke(entry, retry < limit && result is "task.failed" or "task.unavailable");
+                            report?.Invoke(entry, interruptedBy == null && retry < limit && result is "task.failed" or "task.unavailable");
                             string context = $"{run.LogContext} goal={attempt.GoalIndex}/{attempt.GoalCount} actions={attempt.CompletedActions}";
                             _log.Add(result, attempt.Reason.Length == 0 ? context : $"{context} reason={attempt.Reason}",
                                 failure: (result is "task.unavailable" or "task.failed") && attempt.Reason.Length == 0);
@@ -583,7 +578,7 @@ public sealed partial class Engine : IAsyncDisposable
                         if (count != null && job.EndsWorkflowStep(result, retry >= limit, run.Id))
                         {
                             if (job.Plan?.ReviewBatch is { } close) await close(batch, lifetime).ConfigureAwait(false);
-                            return (false, null);
+                            return (QueueResult.Failed, null);
                         }
                         if (result is "task.failed" or "task.unavailable")
                         {
@@ -629,15 +624,22 @@ public sealed partial class Engine : IAsyncDisposable
                     job.Plugin == leader.Plugin && !job.SkipCompleted(results)))
                 await review(batch, lifetime).ConfigureAwait(false);
         }
-        if (count != null) return (!unresolved, null);
+        if (count != null) return (unresolved ? QueueResult.UnresolvedLines : QueueResult.Done, null);
         lock (_gate)
         {
             lifetime.ThrowIfCancellationRequested();
             _state = completed ? RunState.Done : RunState.Failed;
             if (partial) _run?.Status("task.partial");
-            return (completed, null);
+            return (completed ? QueueResult.Done : QueueResult.Failed, null);
         }
     }
+
+    private static string TerminalStatus(StepResult result) => result switch
+    {
+        StepResult.Done => "task.done",
+        StepResult.Partial => "task.partial",
+        _ => "task.unavailable"
+    };
 
     private bool Paused(CancellationToken lifetime)
     {
@@ -652,13 +654,13 @@ public sealed partial class Engine : IAsyncDisposable
     private async Task<StepResult?> ExecuteRound(IActivity activity, RunContext run, CancellationToken lifetime, bool resumeByRoute,
         Func<Job, IActivity>? create = null)
     {
-        int consecutiveErrors = 0;
-        bool reset = false, claimed = false, activityErrorsOnly = true;
+        var faults = new RoundFaults();
+        bool reset = false, claimed = false;
         long? faultAt = null;
         while (true)
         {
             while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
-            if (create != null && activity.RouteBoundary) await VisitAtBoundary(create, lifetime).ConfigureAwait(false);
+            if (create != null && activity.RouteBoundary) await VisitAtBoundary(create, lifetime, run).ConfigureAwait(false);
             CancellationToken pulse;
             long releasedAt;
             bool restart, resume;
@@ -670,6 +672,11 @@ public sealed partial class Engine : IAsyncDisposable
                 run.RestartAfterTakeover = false;
                 resume = run.ResumePending;
                 run.ResumePending = false;
+                if (resume || restart)
+                {
+                    faults.Clear();
+                    faultAt = null;
+                }
                 if (restart && resumeByRoute && !activity.ResumeAfterTakeover)
                 {
                     run.ReviewReason = null;
@@ -685,7 +692,7 @@ public sealed partial class Engine : IAsyncDisposable
                     run.Bind(_lease);
                 }
                 pulse = _pulse.Token;
-                releasedAt = faultAt ?? _releasedAt;
+                releasedAt = faultAt ?? run.ReleasedAt;
             }
             bool inActivity = false;
             try
@@ -721,8 +728,7 @@ public sealed partial class Engine : IAsyncDisposable
                         }
                     }
                     else pulse.ThrowIfCancellationRequested();
-                    consecutiveErrors = 0;
-                    activityErrorsOnly = true;
+                    faults.Clear();
                     if (result == StepResult.Review || run.ReviewReason != null)
                     {
                         Pause(run.ReviewReason ?? run.Live.Status, pulse);
@@ -738,19 +744,30 @@ public sealed partial class Engine : IAsyncDisposable
                 lifetime.ThrowIfCancellationRequested();
                 reset = true;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                lifetime.ThrowIfCancellationRequested();
+                if (!pulse.IsCancellationRequested) run.Release();
+                FaultAction action;
+                lock (_gate)
+                {
+                    lifetime.ThrowIfCancellationRequested();
+                    // Pause revokes input under this lock. Discard late faults from that pulse.
+                    action = faults.Record(inActivity, pulse.IsCancellationRequested);
+                }
+                if (action == FaultAction.Interrupted)
+                {
+                    reset = true;
+                    continue;
+                }
                 faultAt = run.NowMs;
-                run.Release();
-                // A mixed sequence involving input recovery or capture is not a line fault.
-                activityErrorsOnly &= inActivity;
-                if (++consecutiveErrors >= 3)
+                if (action != FaultAction.Retry)
                 {
                     lifetime.ThrowIfCancellationRequested();
                     run.Fail(ex is DataError problem ? problem.Key : "task.exception", RecentLog.ExceptionDetail(ex));
-                    if (activityErrorsOnly && !pulse.IsCancellationRequested && activity.TrySkipFaultedLine(run, run.FrameSequence))
+                    if (action == FaultAction.TrySkipLine && activity.TrySkipFaultedLine(run, run.FrameSequence))
                     {
-                        consecutiveErrors = 0;
+                        faults.Clear();
                         faultAt = null;
                         reset = false;
                         run.ReviewReason = null;
