@@ -10,7 +10,7 @@ internal sealed partial class Workbench
 {
     private sealed record CleanupPlan(Guid Id, string Scope, DateTimeOffset Cutoff, RunJournal.HistorySize? History,
         HashSet<KiboResources.ReviewFile>? Images, HashSet<StorageFiles.Item>? Files, EggResult[]? Eggs, bool Japanese,
-        string FileRoot);
+        string FileRoot, int Unverified);
     private CleanupPlan? _cleanup;
 
     private static bool Stable(string id) => PackFiles.ValidName(id) && id == id.ToLowerInvariant();
@@ -164,7 +164,9 @@ internal sealed partial class Workbench
             var cutoff = DateTimeOffset.UtcNow.AddDays(-days).ToLocalTime();
             var history = allPatrol || scope == "history" ? await _journal.HistoryAsync(Patrol.Spec.Id, KiboResources.ScanKinds,
                 cutoff, JapaneseClient.Locale, cancel, allPatrol: allPatrol).ConfigureAwait(false) : null;
-            var images = review ? KiboResources.ReviewFiles(_root, cutoff, cancel, scope == "legacy") : null;
+            int unverified = 0;
+            void MarkUnverified() => unverified++;
+            var images = review ? KiboResources.ReviewFiles(_root, cutoff, cancel, scope == "legacy", MarkUnverified) : null;
             string fileRoot = _root;
             if (scope == "toolCache")
             {
@@ -172,13 +174,13 @@ internal sealed partial class Workbench
                 if (!PrivateTool(pack, tool)) throw new DataError("pack.path");
                 fileRoot = ToolDirectory(_root, body.GetProperty("japanese").GetBoolean(), tool, pack == "" ? null : pack);
             }
-            var items = files ? StorageFiles.Preview(fileRoot, scope, cutoff, _log.SessionId, cancel) : null;
+            var items = files ? StorageFiles.Preview(fileRoot, scope, cutoff, _log.SessionId, cancel, unverified: MarkUnverified) : null;
             EggResult[]? rows = null;
-            if (eggs) (rows, items) = await PreviewEggs(scope, cutoff, cancel).ConfigureAwait(false);
-            _cleanup = new(Guid.NewGuid(), scope, cutoff, history, images, items, rows, IsJapanese, fileRoot);
+            if (eggs) (rows, items) = await PreviewEggs(scope, cutoff, cancel, MarkUnverified).ConfigureAwait(false);
+            _cleanup = new(Guid.NewGuid(), scope, cutoff, history, images, items, rows, IsJapanese, fileRoot, unverified);
             return new
             {
-                _cleanup.Id, cutoff, count = images?.Count ?? items?.Count ?? 0,
+                _cleanup.Id, cutoff, unverified, count = images?.Count ?? items?.Count ?? 0,
                 bytes = images?.Sum(item => item.Bytes) ?? items?.Sum(item => item.Bytes) ?? 0,
                 history = history == null ? null : new
                 {
@@ -228,12 +230,12 @@ internal sealed partial class Workbench
         int total = plan.Files?.Count ?? plan.Images!.Count;
         int skipped = total - removed.Count;
         _log.Add(skipped == 0 ? "storage.filesRemoved" : "storage.filesSkipped",
-            $"{plan.Scope} {removed.Count}/{total} bytes={removed.Bytes}");
+            $"{plan.Scope} {removed.Count}/{total} bytes={removed.Bytes} unverified={plan.Unverified}");
         return new { removed.Count, removed.Bytes, skipped };
     }
 
     private async Task<(EggResult[], HashSet<StorageFiles.Item>)> PreviewEggs(string scope, DateTimeOffset cutoff,
-        CancellationToken cancel)
+        CancellationToken cancel, Action? unverified = null)
     {
         string file = EggLedger(_root, scope == "eggJaImages");
         Task pending;
@@ -246,6 +248,6 @@ internal sealed partial class Workbench
         var day = DiscoverySnapshot.ScanDay(DateTimeOffset.UtcNow);
         var paths = ExpiredEvidence(rows, cutoff, day).Select(name => Path.Combine(Path.GetDirectoryName(file)!, name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return (rows, StorageFiles.Preview(_root, scope, cutoff, _log.SessionId, cancel, paths));
+        return (rows, StorageFiles.Preview(_root, scope, cutoff, _log.SessionId, cancel, paths, unverified));
     }
 }

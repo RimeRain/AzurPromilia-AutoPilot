@@ -701,7 +701,7 @@ export interface Commands {
     toolRuns: { plugin: string; count: number; oldest: number }[]
   }]
   previewStorage: [StorageQuery, {
-    id: string; cutoff: string; count: number; bytes: number
+    id: string; cutoff: string; count: number; bytes: number; unverified?: number
     history?: {
       batches: number; runs: number; defaultRuns: number; japaneseRuns: number
       samples: number; moduleLogs: number; discoveries: number; reviewed: number; archiveRows: number

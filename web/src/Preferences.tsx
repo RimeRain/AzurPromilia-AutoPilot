@@ -557,12 +557,13 @@ function Storage({ settings, update }: SectionProps) {
   const reviewImages = scope === 'images' || scope === 'legacy'
   const cutoffLabel = eggImages ? 'storage.eggBefore' : history || reviewImages ? 'storage.before' : 'storage.modifiedBefore'
   const age = days === 0 ? t('storage.allClosed') : t('storage.olderThan', { days })
+  const notice = !history && preview?.unverified ? t('storage.unverified', { count: preview.unverified.toLocaleString('zh-CN') }) : ''
   async function clean() {
     if (!preview || !confirmed || disabled) return
     try {
       const done = await request('cleanStorage', { id: preview.id })
       setResult(history ? t('storage.done', { runs: history.runs, discoveries: history.discoveries })
-        : t('storage.filesDone', { scope: scopeName, count: done.count, size: fileSize(done.bytes), skipped: done.skipped }))
+        : t('storage.filesDone', { scope: scopeName, count: done.count, size: fileSize(done.bytes), skipped: done.skipped }) + notice)
     } finally {
       storage.refresh()
       close()
@@ -654,13 +655,14 @@ function Storage({ settings, update }: SectionProps) {
           <Fact label={t('storage.reclaimable')}>{fileSize(preview.bytes)}</Fact>
         </>}
       </div>
+      {notice && <p className="warning">{notice}</p>}
       {hasItems ? <>
         <p className="warning">{t(eggImages ? 'storage.eggWarning' : `storage.${scope}Warning`)}</p>
         <label className="storage-consent">
           <input type="checkbox" checked={confirmed} disabled={disabled} onChange={e => setConfirmed(e.target.checked)} />
           {history ? t('storage.consent') : t('storage.fileConsent', { scope: scopeName })}
         </label>
-      </> : <p>{t('storage.empty')}</p>}
+      </> : !notice && <p>{t('storage.empty')}</p>}
     </Dialog>}
   </>
 }

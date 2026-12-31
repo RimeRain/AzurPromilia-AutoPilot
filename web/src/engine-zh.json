@@ -185,7 +185,7 @@
   "device.clientPath": "请选择本地游戏启动程序",
   "storage.writeFailed": "记录写入失败",
   "storage.historyExpired": "已清理截止时间之前的巡航记录和发现",
-  "storage.filesRemoved": "存储清理完成",
+  "storage.filesRemoved": "预览清单中的文件已全部删除",
   "storage.filesSkipped": "部分文件已变化、受保护或被占用，已跳过",
   "storage.retentionPaused": "设置读取失败，已暂停巡航记录清理",
   "storage.backlog": "记录队列已满",
