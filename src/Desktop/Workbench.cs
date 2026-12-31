@@ -186,6 +186,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _local = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: MarkAnomaly);
         _local.CaptureLog += (key, detail) => _log.Add(key, detail);
         _processTuning = new(_log);
+        if (child && _settings.NormalizeSessionPriority) _processTuning.NormalizeWorkerPriority();
         _engine = new(_journal, _log, () => _device.Acquire(), id =>
             {
                 if (_cloud is { } cloud) cloud.Claim(id, recover: true);
