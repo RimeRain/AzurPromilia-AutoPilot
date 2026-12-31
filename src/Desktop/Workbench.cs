@@ -193,7 +193,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             },
             id => _device.Revoke(id), (id, action) => _device.Send(id, action))
         {
-            RecoverInput = (id, cancel) => _cloud is { RecoveringInput: true } cloud ? cloud.RecoverInputAsync(id, cancel) : null
+            RecoverInput = (id, cancel) => _cloud is { RecoveringInput: true } cloud
+                ? cloud.RecoverInputAsync(id, cancel, _settings.RestartFrozenGame) : null
         };
         _cloud = CreateCloud(_settings);
         ConfigureLocalDevice();
@@ -543,7 +544,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         var settings = limited ? _settings with { SwitchParty = false, AutoRestart = false } : _settings;
         bool cloud = _cloud is not null;
         if (cloud) settings = settings with { AutoRestart = false, GameExe = "", LauncherExe = "" };
-        Action<string> startClient = cloud ? static _ => { } : path => GameDevice.StartClient(path, settings.Device.ProcessName);
+        if (community != null || revisit) settings = settings with { AutoStartGame = false, RestartFrozenGame = false };
+        bool bindClient = !cloud && (settings.AutoStartGame || settings.AutoRestart || settings.RestartFrozenGame);
+        if (bindClient && jobs.Length != 0) ValidateGamePaths(settings);
         Func<bool>? sprint = cloud ? null : GameDevice.ShiftDown;
         bool denoiseMini = settings.UsePatrolDenoise(_child);
         Func<string, RegionDecision?>? navigation = IsJapanese ? JapaneseClient.Navigation : null;
@@ -625,7 +628,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 if (!farmCooldowns.TryGetValue(job.Lines!, out var cooldowns))
                     farmCooldowns[job.Lines!] = cooldowns = new(job.FarmSettings?.StationSeconds ?? job.IntervalSec, bosses);
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
-                    () => _device.Status, startClient, true,
+                    () => _device.Status, true,
                     calibration: calibration, speed: cache.Speed, sprint: sprint, fight: true, navigation: navigation,
                     farmSettings: job.FarmSettings)
                     { CloudDelay = NewCloudDelay(), OnFarmFind = ReportFarmFind,
@@ -640,7 +643,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             var combatBridge = dailyChests ? new DailyChestsCombatBridge() : null;
             var session = new GameSession(egg ? settings with { SwitchParty = false, TravelSprint = false,
                 RejoinFlight = false, CalibrateFlight = false } : settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, startClient, patrol || dailyChests || egg,
+                () => _device.Status, patrol || dailyChests || egg,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration, speed: cache.Speed, sprint: sprint,
                 fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests && !egg && !limited,
@@ -704,7 +707,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _exploration = null;
             if (jobs.Length > 0)
             {
-                if (_cloud is null) _device.Configure(settings.Device);
+                if (_cloud is null) _local.Configure(settings.Device, bindClient ? settings.GameExe : null);
                 _deviceBound = true;
             }
             else UnbindIdle();
@@ -722,9 +725,11 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             if (workflow?.Shutdown > 0) _homeAlarm.Cancel();
             generation = _homeAlarm.NewRun();
-            if (community != null) StartCommunity(community, queue, Create, settings.GameLocale);
+            var prepare = PrepareGame(settings, assets, revisit ? null : PrepareMainDesktop);
+            if (community != null) StartCommunity(community, queue, Create, settings.GameLocale, prepare);
             else _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown, settings.GameLocale,
-                workflow?.Shutdown > 0 ? null : DueVisits, ReportPatrol);
+                workflow?.Shutdown > 0 ? null : DueVisits, ReportPatrol,
+                prepareDevice: prepare);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
@@ -758,8 +763,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         var next = ReadSettings(candidate) with { PpOcrV6Migrated = true };
         if ((next.GameLocale == JapaneseClient.Locale) != IsJapanese) throw new DataError("settings.locale");
         if (!_child) GameDevice.CheckShortcuts(_overlayOptions.Shortcuts, next.Device.StopKey);
-        if (next.Cloud?.Enabled != true && next.AutoRestart && !GameDevice.IsClientPath(next.GameExe))
-            throw new DataError("settings.exe");
+        ValidateGamePaths(next);
         var library = _library;
         if (next.GameLocale != _settings.GameLocale)
         {

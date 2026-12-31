@@ -39,7 +39,7 @@ internal sealed partial class Shell
         {
             _web!.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "external", id, value }, JsonFile.Options));
             // Connecting a cloud game can hold the start as long as the page's own button would wait.
-            return await waiter.Task.WaitAsync(TimeSpan.FromMinutes(10), linked.Token);
+            return await waiter.Task.WaitAsync(TimeSpan.FromMinutes(11), linked.Token);
         }
         finally { _asked.TryRemove(id, out _); }
     }

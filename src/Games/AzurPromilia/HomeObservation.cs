@@ -49,7 +49,7 @@ public sealed partial class GameSession
     // The shop owns its prompts. Ordinary popup recovery must never accept or dismiss a transaction.
     public async ValueTask<Scene?> SeedShopAsync(Frame? frame, RunContext run, bool travelling, CancellationToken token)
     {
-        if (!ReadyFrame(frame, run, token, true) || frame == null || !IsCurrent(frame)) return null;
+        if (!ReadyFrame(frame, run, true) || frame == null || !IsCurrent(frame)) return null;
         if (travelling && _vision.TeleportCrest(frame))
         {
             _arrival.Reset();

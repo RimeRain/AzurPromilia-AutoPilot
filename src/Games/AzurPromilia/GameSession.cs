@@ -12,14 +12,12 @@ public sealed partial class GameSession : IDisposable
     private readonly MenuReturn _menu = new();
     private readonly PageRecovery _pageRecovery = new();
     private readonly Func<DeviceStatus> _device;
-    private readonly Action<string> _startClient;
     private readonly bool _fight;
     public FarmDiary Farming { get; } = new();
     private readonly Func<Scene, InputAction?>? _combat;
     private long _afterFrame = -1;
     private long _waitUntil;
     private long _missingSince;
-    private long _lastLaunch;
     private long _lastWindow;
     private long _captureId;
     private long _delayFrame = -1;
@@ -203,7 +201,7 @@ public sealed partial class GameSession : IDisposable
 
     /// <param name="fight">The owner clears battles itself and must keep observing and controlling during them.</param>
     public GameSession(Settings settings, GameAssets assets, ReadText text,
-        Func<DeviceStatus> device, Action<string> startClient, bool needMap,
+        Func<DeviceStatus> device, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
         FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true,
         Func<string, RegionDecision?>? navigation = null, FarmOverrides? farmSettings = null)
@@ -223,7 +221,6 @@ public sealed partial class GameSession : IDisposable
         _bossStarts = assets.BossStarts;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
         _device = device;
-        _startClient = startClient;
         _fight = fight;
         _combat = combat;
         NavMesh = assets.NavMesh;
@@ -361,7 +358,7 @@ public sealed partial class GameSession : IDisposable
             Confidence = 0, Prediction = null, Rejoin = null, Steering = null });
     }
 
-    private void Lost(RunContext run, CancellationToken cancel)
+    private void Lost(RunContext run)
     {
         var device = _device();
         Interrupt(run, device.State);
@@ -369,25 +366,6 @@ public sealed partial class GameSession : IDisposable
         _afterFrame = -1;
         _waitUntil = 0;
         _previousPage = null;
-        if (Settings.AutoRestart && device.State == "device.missing" && Settings.GameExe.Length > 0 &&
-            run.NowMs - _missingSince >= 15000 && (_lastLaunch == 0 || run.NowMs - _lastLaunch > 120000))
-        {
-            cancel.ThrowIfCancellationRequested();
-            _lastLaunch = run.NowMs;
-            try
-            {
-                _startClient(Settings.GameExe);
-                run.Log.Add("session.restart");
-            }
-            catch (InvalidOperationException ex) when (ex.Message == "device.clientRunning")
-            {
-                run.Log.Add("device.clientRunning");
-            }
-            catch (Exception ex)
-            {
-                run.Log.Add("session.restartFailed", ex.GetType().Name);
-            }
-        }
     }
 
     // Passive observation for a caller that owns the active dialog. Never issue recovery input.
@@ -400,11 +378,11 @@ public sealed partial class GameSession : IDisposable
 
     public bool MillReady(Frame frame) => IsCurrent(frame) && _vision.MillReady(frame);
 
-    private bool ReadyFrame(Frame? frame, RunContext run, CancellationToken cancel, bool keyboard)
+    private bool ReadyFrame(Frame? frame, RunContext run, bool keyboard)
     {
         if (frame == null)
         {
-            Lost(run, cancel);
+            Lost(run);
             return false;
         }
         var device = _device();
@@ -480,7 +458,7 @@ public sealed partial class GameSession : IDisposable
         }
         if (!pendingCard) _card.Reset();
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
-        if (!ReadyFrame(frame, run, cancel, position != null) || frame == null) return null;
+        if (!ReadyFrame(frame, run, position != null) || frame == null) return null;
         long now = run.NowMs;
         bool crestChecked = false;
         if (position?.Teleport is { Locating: false, NextCrestAt: long due } loadingTrip)

@@ -115,8 +115,12 @@ function Device({ settings, update }: SectionProps) {
     <section className="panel panel-section stack">
       <Switch label={t('settings.autoElevate')} help={t('settings.elevateHelp')} checked={settings.autoElevate}
         onChange={autoElevate => update({ autoElevate })} />
+      <Switch label={t('settings.autoStartGame')} help={t('settings.autoStartGameHelp')} checked={settings.autoStartGame}
+        onChange={autoStartGame => update({ autoStartGame })} />
       <Switch label={t('settings.restart')} help={t('settings.restartHelp')} checked={settings.autoRestart}
         onChange={autoRestart => update({ autoRestart })} />
+      <Switch label={t('settings.restartFrozenGame')} help={t('settings.restartFrozenGameHelp')} checked={settings.restartFrozenGame}
+        onChange={restartFrozenGame => update({ restartFrozenGame })} />
       <div className="h-stack bottom">
         <Field label={t('settings.path')} className="fill">
           <input value={settings.gameExe} readOnly placeholder={t('settings.gamePath')} />

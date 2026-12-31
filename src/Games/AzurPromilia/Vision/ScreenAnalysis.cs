@@ -107,6 +107,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             {
                 millLabels?.Clear();
                 await RecognizeText("all", token).ConfigureAwait(false);
+                if (target == "ap.title" && mini == null && !popup && !hits.ContainsKey("startJourney"))
+                    await RecognizeText("startJourney", token).ConfigureAwait(false);
                 // An empty full-frame read must not prevent a targeted retry of both mill anchors.
                 if (target == "ap.mill" && !popup && !hits.ContainsKey("millTitle") && !hits.ContainsKey("produce"))
                     await RecognizeText("facility", token).ConfigureAwait(false);
