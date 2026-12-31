@@ -15,6 +15,7 @@ public sealed record Scene(
     public string? CardReview { get; init; }
     public bool Transition => Page == "ap.loading";
     public bool InCombat => Hits.ContainsKey("combat");
+    public bool HatchResult => Hits.ContainsKey("resultClose") && Hits.ContainsKey("resultTools");
     public bool Mounted => Hits.ContainsKey("mounted") || Flying;
     public bool Flying => Hits.ContainsKey("flying");
     public PixelRect? MiniMap => Hits.TryGetValue("minimap", out var rect) ? rect : null;

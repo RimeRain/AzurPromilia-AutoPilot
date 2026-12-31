@@ -13,13 +13,4 @@ internal static class MillView
         }
         return slots;
     }
-
-    public static bool ShouldWait(string page, string? overlay, bool collecting) =>
-        overlay switch
-        {
-            null => page == "ap.unknown",
-            "ap.unknown" or "ap.blocker" => true,
-            "ap.settlement" => !collecting,
-            _ => false
-        };
 }

@@ -230,7 +230,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             _retryAt = 0;
             return StepResult.Continue;
         }
-        if (_phase == Phase.Result && (_hatch ? Has("resultTools") && Has("resultClose") : scene.Overlay == "ap.settlement"))
+        if (_phase == Phase.Result && (_hatch ? scene.HatchResult : scene.Overlay == "ap.settlement"))
         {
             string close = _hatch ? "resultClose" : "dismiss";
             _lastFree = -1;

@@ -20,15 +20,11 @@ public sealed partial class GameSession : IDisposable
     private long _waitUntil;
     private long _missingSince;
     private long _lastLaunch;
-    private long _obscuredAt;
-    private long _lastBlackAt;
-    private int _escapeStep;
     private long _lastWindow;
     private long _captureId;
     private long _delayFrame = -1;
     private bool _lostFocus;
     private string? _previousPage;
-    private string? _block;
     private bool _disengaged;
     private bool _recovering;
     internal int MinimumSettleMs { get; private set; }
@@ -273,10 +269,9 @@ public sealed partial class GameSession : IDisposable
         _card.Reset();
         _menu.Reset();
         _pageRecovery.Reset();
-        _waitUntil = _missingSince = _obscuredAt = _lastWindow = 0;
+        _waitUntil = _missingSince = _lastWindow = 0;
         _afterFrame = -1;
-        _escapeStep = 0;
-        _previousPage = _block = null;
+        _previousPage = null;
         CombatViewMissing = false;
         BlockedReason = null;
         _disengaged = _recovering = false;
@@ -436,8 +431,7 @@ public sealed partial class GameSession : IDisposable
     private int _inputRevision;
 
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
-        bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
-        bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
+        bool awaitingReward = false, bool lookForInteraction = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
         bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false,
         bool checkParty = false, bool readingPin = false, bool waitingPin = false, bool worldLevel = false,
@@ -453,7 +447,9 @@ public sealed partial class GameSession : IDisposable
         }
         if (run.InputWaitMs != _inputWait)
         {
-            position?.Teleport?.ExcludeInputWait(run.InputWaitMs - _inputWait);
+            long elapsed = run.InputWaitMs - _inputWait;
+            position?.Teleport?.ExcludeInputWait(elapsed);
+            _pageRecovery.ExcludeInputWait(elapsed);
             _inputWait = run.InputWaitMs;
         }
         if (run.InputRevision != _inputRevision)
@@ -461,9 +457,8 @@ public sealed partial class GameSession : IDisposable
             _inputRevision = run.InputRevision;
             // Forget failed page transitions, not the target, purchase phase or teleport.
             _menu.Reset();
-            _pageRecovery.Reset();
             Navigation.Reset();
-            _missingSince = _obscuredAt = 0;
+            _missingSince = 0;
             CloudDelay?.Reset();
             Discontinuity++;
         }
@@ -491,11 +486,11 @@ public sealed partial class GameSession : IDisposable
             // Resume full recognition on this same frame, without matching the crest twice.
             crestChecked = true;
         }
-        seekMap |= readingPin || position?.InMap == true;
-        acceptTeleport |= readingPin || position?.AwaitingDetail == true;
+        bool seekMap = readingPin || position?.InMap == true;
+        bool acceptTeleport = readingPin || position?.AwaitingDetail == true;
         string? target = worldLevel ? "ap.worldLevel" : homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
-            readingPin ? TeleportRead.Marker : position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
+            readingPin ? TeleportRead.Marker : position?.ReadDetail ?? TeleportRead.None,
             _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard, farm: _fight, stationaryProbe: stationaryProbe, readEgg: readEgg).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
@@ -536,7 +531,8 @@ public sealed partial class GameSession : IDisposable
             if (previous == null && delay.FeedbackMs is int feedback)
                 run.Log.Add("nav.cloudDelay", $"feedbackMs={feedback} confidence={delay.Confidence}");
         }
-        if (_block != (scene.Overlay ?? scene.Page) || scene.InCombat) _block = null;
+        if (_pageRecovery.Block is { } block && (block != (scene.Overlay ?? scene.Page) || scene.InCombat))
+            _pageRecovery.ClearBlock();
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
             PageCapture = frame.CaptureId, PageMs = frame.CapturedMs, PageSource = frame.Source,
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg,
@@ -629,7 +625,7 @@ public sealed partial class GameSession : IDisposable
             _recovering = false;
             run.Log.Add("session.reacquire");
         }
-        bool hatchResult = pendingHatchResult && scene.Hits.ContainsKey("resultClose") && scene.Hits.ContainsKey("resultTools");
+        bool hatchResult = pendingHatchResult && scene.HatchResult;
         if (insideHatch && HomeSchedule.WaitForNest(scene.Page, scene.Overlay, scene.Transition, hatchResult))
         {
             if (run.Live.Status != "hatch.recheck")
@@ -662,7 +658,7 @@ public sealed partial class GameSession : IDisposable
         }
         // A temporary OCR miss must not invalidate an in-flight submission or trigger Escape.
         if (identifyingBuilding && scene is { Page: "ap.unknown", Overlay: null } && !scene.Hits.ContainsKey("danger")) return scene;
-        if ((homeTarget == "ap.smelt" && insideProduction || insideMill) && MillView.ShouldWait(scene.Page, scene.Overlay, awaitingReward))
+        if ((homeTarget == "ap.smelt" && insideProduction || insideMill) && HomeSchedule.WaitForProduction(scene.Page, scene.Overlay, awaitingReward))
         {
             if (insideMill && run.Live.Status != "mill.recheck")
                 run.Log.Add("mill.view", $"{scene.Page} / {scene.Overlay ?? "-"} / {string.Join(',', scene.Hits.Keys.Take(12))}");
@@ -691,10 +687,8 @@ public sealed partial class GameSession : IDisposable
             Obstruction(scene, run, frame, briefUnknown);
             return null;
         }
-        _block = null;
+        _pageRecovery.ClearBlock();
         _disengaged = false;
-        _escapeStep = 0;
-        _obscuredAt = 0;
         return scene;
     }
 
@@ -705,37 +699,31 @@ public sealed partial class GameSession : IDisposable
         bool black = unknown && PageRecovery.Black(frame);
         Interrupt(run, black ? "session.waitBlack" : unknown ? "session.waitPage" : "session.obscured",
             frozen: briefUnknown && !black);
-        if (_block != top)
-        {
-            if (_fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
-            _block = top;
-            _obscuredAt = run.NowMs;
-            _lastBlackAt = 0;
-            _escapeStep = 0;
-        }
+        var recovery = _pageRecovery;
+        if (recovery.BeginBlock(top, run.NowMs) && _fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
         // Dangerous prompts never share the generic confirmation or blank-area action.
         bool danger = top == "ap.cost" || scene.Hits.ContainsKey("danger");
         if (danger)
         {
             run.Status("session.protected");
-            if (_escapeStep == 0 && Click(run, scene, "close", 750)) _escapeStep++;
+            if (recovery.EscapeStep == 0 && Click(run, scene, "close", 750)) recovery.EscapeStep++;
             return;
         }
         if (top == "ap.reconnect" && scene.Hits.ContainsKey("reconnect"))
         {
-            if (_escapeStep >= 4)
+            if (recovery.EscapeStep >= 4)
             {
                 BlockedReason = "session.reconnectFailed";
                 return;
             }
             run.Status("session.reconnecting");
-            if (Click(run, scene, "reconnect", 4000)) _escapeStep++;
+            if (Click(run, scene, "reconnect", 4000)) recovery.EscapeStep++;
             return;
         }
-        long elapsed = run.NowMs - _obscuredAt;
+        long elapsed = run.NowMs - recovery.BlockedAt;
         if (black)
         {
-            _lastBlackAt = run.NowMs;
+            recovery.LastBlackAt = run.NowMs;
             if (elapsed >= 20000)
             {
                 BlockedReason = "session.blackTimeout";
@@ -744,11 +732,11 @@ public sealed partial class GameSession : IDisposable
             else _waitUntil = run.NowMs + 180;
             return;
         }
-        if (unknown && _lastBlackAt != 0 && run.NowMs - _lastBlackAt < 1200 && elapsed < 20000) return;
+        if (unknown && recovery.LastBlackAt != 0 && run.NowMs - recovery.LastBlackAt < 1200 && elapsed < 20000) return;
         if (elapsed < (unknown ? 5000 : 700)) return;
-        while (_escapeStep < 3)
+        while (recovery.EscapeStep < 3)
         {
-            switch (_escapeStep++)
+            switch (recovery.EscapeStep++)
             {
                 case 0:
                     if (Click(run, scene, "close", 600)) return;

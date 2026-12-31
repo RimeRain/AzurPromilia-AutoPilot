@@ -61,9 +61,18 @@ public sealed class HomeSchedule
 {
     public volatile HomeIndex Index = new();
 
+    // A settlement alone never confirms a hatch. Only the two result controls can bypass this wait.
     public static bool WaitForNest(string page, string? overlay, bool transition, bool resultVisible) =>
-        !resultVisible && (overlay is "ap.unknown" or "ap.blocker" or "ap.settlement" ||
-            overlay == null && (transition || page == "ap.unknown"));
+        !resultVisible && (overlay == null && transition || WaitForProduction(page, overlay, collecting: false));
+
+    internal static bool WaitForProduction(string page, string? overlay, bool collecting) =>
+        overlay switch
+        {
+            null => page == "ap.unknown",
+            "ap.unknown" or "ap.blocker" => true,
+            "ap.settlement" => !collecting,
+            _ => false
+        };
 
     public static int RowStart(IEnumerable<(int Number, int Column)> labels)
     {

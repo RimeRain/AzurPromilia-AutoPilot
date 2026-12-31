@@ -292,11 +292,7 @@ internal static partial class Program
         Check(sequence.NextStart(new(2026, 12, 31, 8, 0, 0)) == new DateTime(2026, 12, 31, 8, 15, 0), "schedule today");
         try { sequence.Validate(2); Check(false, "reject short queue"); }
         catch (DataError error) { Check(error.Key == "error.queue", "reject short queue"); }
-        Check(HomeSchedule.WaitForNest("ap.unknown", null, false, false), "wait through nest opening frame");
-        Check(HomeSchedule.WaitForNest("ap.buildings", null, true, false), "do not interrupt nest loading");
-        Check(!HomeSchedule.WaitForNest("ap.hatch", null, false, false), "resume when nest settles");
-        Check(!HomeSchedule.WaitForNest("ap.unknown", "ap.cost", false, false), "preserve card prompt check");
-        Check(!HomeSchedule.WaitForNest("ap.unknown", "ap.blocker", false, true), "process confirmed hatch result");
+        CheckHomePageWaits();
         string[] units = ["m", "s", "h", "hr", "min"];
         Check(HomeSchedule.Duration("001h10m", units) == 4200, "ignore leading clock glyph");
         Check(HomeSchedule.Duration("1hr30min", units) == 5400, "read selected egg duration");
@@ -475,7 +471,6 @@ internal static partial class Program
             SmeltPlan.Quantity(12, 115) == 12, "zero uses current maximum; explicit quantity capped by stock");
         Check(SmeltPlan.Units([("furnace", 17), ("foundry", 6), ("furnace", 9), ("furnace", 9)])
             .SequenceEqual([("foundry", 6, 8), ("furnace", 9, 0), ("furnace", 17, 4)]), "deduplicate and assign furnace plans by number");
-        Check(MillView.ShouldWait("ap.unknown", null, false), "retry a missed mill frame after submitting");
         Check(MillView.RecipesBySlot([(0, 0), (1, 5), (2, 1), (3, 2), (4, 3), (5, 4), (6, 6)])
             .SequenceEqual([0, 5, 1, 2, 3, 4, 6]), "corn flour moves to first row when other recipes are depleted");
         Check(MillView.RecipesBySlot([(0, 0), (1, 5), (1, 5)])[5] == -1, "do not use an unread card's original position");
@@ -502,10 +497,6 @@ internal static partial class Program
                 "advance only after persistent gray in selection order");
         Check(order.Current == null && !order.ConfirmGray(grayFrame, true), "do not return to depleted recipes");
         Check(!order.Drained(3, false) && !order.Drained(4, true) && order.Drained(4, false), "collect the final batch before finishing");
-        Check(MillView.ShouldWait("ap.mill", "ap.blocker", false), "wait through temporary mill obstruction");
-        Check(!MillView.ShouldWait("ap.mill", null, false), "resume verification on clear mill frame");
-        Check(!MillView.ShouldWait("ap.unknown", "ap.settlement", true), "process expected collection reward");
-        Check(!MillView.ShouldWait("ap.unknown", "ap.cost", false), "preserve protected prompt handling");
         Graph();
         MapMath();
         Check(Geometry.InCorridor(3, 12, 2), "small bearing error inside the stop circle");
